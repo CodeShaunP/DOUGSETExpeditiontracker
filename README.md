@@ -18,7 +18,8 @@ Drag the window by its title, somewhere that doesn't cover the panel.
 - Open a Remnant and click a combination. Its carried rune is added with a picture of the reward.
 - Click another combination in the same panel to change the choice. This also works if you close the panel and
   reopen it within a minute.
-- Click **Name this rune** once per rune; the name is remembered.
+- Runes the tracker knows are named automatically. For any other, click **Name this rune** once; the name is
+  remembered. Click a name to change it.
 - **✕** on a line removes it. **New expedition** clears the list but keeps the names.
 
 The list is saved in `data`, so closing the overlay loses nothing.
@@ -36,6 +37,15 @@ The list is saved in `data`, so closing the overlay loses nothing.
 - If the game runs as administrator, run `run.bat` as administrator too, or it won't see your clicks.
 
 To check a saved screenshot without the game: `run.bat --image screenshot.png --data test-data`
+
+## Teach it more runes
+
+Crop a screenshot (from a 2560x1440 game) to one row of runes, then give their names from left to right:
+
+    .venv\Scripts\python learn.py row.png Celestial Wisdom Protective
+
+Each rune is saved as a small picture in `assets/runes`, named after the rune. Runes it already knows are skipped, and
+nothing is saved if a name doesn't fit the picture. Restart the overlay to use the new names.
 
 ## Tests
 

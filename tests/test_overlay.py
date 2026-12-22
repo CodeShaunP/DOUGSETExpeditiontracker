@@ -7,7 +7,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 from detector import SAME_RUNE, Detector, similarity
-from tracker import Tracker
+from learn import cut, learn
+from tracker import Tracker, closest, load_known
 
 REF = cv2.imread(str(Path(__file__).with_name("reference.png")))
 SHORT = cv2.imread(str(Path(__file__).with_name("short.png")))     # rewards beside the runes
@@ -213,3 +214,77 @@ def test_two_carried_runes_from_the_game(tmp_path, scale, size):
     assert len(set(carried)) == 2
     for rune, x in zip(carried, (192, 252)):
         assert similarity(t.runes[rune], row[16:54, x + 6:x + 44]) >= SAME_RUNE
+
+
+NAMED = cv2.imread(str(Path(__file__).with_name("two.png")))     # Shaun's crop of one row, two of them carried
+NAMES = ["Celestial", "Wisdom", "Protective", "Rage", "Bond"]
+
+
+@pytest.mark.parametrize("scale,size", [(1, (1440, 2560)), (.75, (1080, 1920)), (1.5, (2160, 3840))])
+def test_known_runes_are_named(tmp_path, scale, size):
+    known = Tracker(tmp_path).known
+    read = [[closest(known, t.image) for t in r.tiles] for r in Detector().search(screen(scale, size))]
+    assert [read[0][i] for i in (0, 2, 4, 5)] == ["Rage", "Bloodletting", "Time", "Wisdom"]
+    assert read[1][5] == "Bloodletting"
+
+
+def test_known_runes_differ():
+    known = load_known()
+    assert len(known) >= 8
+    assert all(similarity(known[a], known[b]) < .6 for a in known for b in known if a < b)
+
+
+def test_typed_name_wins_over_the_recognized_one(tmp_path):
+    t = Tracker(tmp_path)
+    rune = t._identify(cut(NAMED, 5)[4])
+    assert t.name(rune) == "Bond"
+    t.rename(rune, "Mine")
+    assert Tracker(tmp_path).name(rune) == "Mine"
+    t.rename(rune, "")
+    assert Tracker(tmp_path).name(rune) == "Bond"        # also for runes saved earlier
+
+
+def test_learning_a_row(tmp_path):
+    assert learn(NAMED, NAMES, tmp_path) == NAMES
+    assert learn(NAMED, [n.lower() for n in NAMES], tmp_path) == []
+    for wrong in (NAMES[:4], NAMES[1:], NAMES + ["Extra"], NAMES[::-1], ["New"] + NAMES[1:]):
+        with pytest.raises(ValueError):
+            learn(NAMED, wrong, tmp_path)
+    assert sorted(p.stem for p in tmp_path.glob("*.png")) == sorted(NAMES)
+
+
+@pytest.mark.parametrize("scale,size", [(1, (1440, 2560)), (.75, (1080, 1920)), (1.5, (2160, 3840))])
+def test_carried_runes_are_named(tmp_path, scale, size):
+    """Real spiked frames on the first and fifth rune; the first also has blue corners."""
+    row = cv2.imread(str(Path(__file__).with_name("six.png")))[6:72, :376]
+    panel = SHORT.copy()
+    panel[145:211, 65:65 + row.shape[1]] = row
+    frame = screen(scale, size, panel=panel)
+    t = Tracker(tmp_path)
+    t.detector.search(frame)
+    t.scan(frame, 1)
+    assert slots(t.rows)[0] == (6, [0, 4])
+    assert [closest(t.known, r.image) for r in t.rows[0].tiles] == [
+        "Celestial", "Soul", "Bloodletting", "Rage", "Sky", "Tempest"]
+    carried = t.click(100 + 500 * scale, 60 + 180 * scale, 1)["carried"]
+    assert [t.name(r) for r in carried] == ["Celestial", "Sky"]
+
+
+def test_cutting_a_crop_with_room_above():
+    """The dark gap above this row once passed for the tiles' top border."""
+    row = cv2.imread(str(Path(__file__).with_name("rebirth.png")))
+    known = load_known()
+    assert [closest(known, image) for image in cut(row, 5)] == ["Celestial", "Time", "Rage", "Bloodletting", "Rebirth"]
+
+
+def test_every_rune_in_the_screenshots_has_a_name():
+    known = load_known()
+    named = [[closest(known, t.image) for t in r.tiles] for f in (REF, SHORT) for r in Detector().search(f)]
+    assert named == [
+        ["Rage", "Vision", "Bloodletting", "Moon", "Time", "Wisdom"],
+        ["Oath", "Cyclonic", "Momentum", "Moon", "Opulent", "Bloodletting"],
+        ["Earth", "Adaptive", "Moon", "Opulent"],
+        ["Earth", "Cyclonic", "Fire", "Moon"],
+        ["Earth", "Cyclonic", "Cold", "Life"],
+        ["Earth", "Electrocuting", "Cold", "Volcanic"],
+        ["Earth", "Ward", "Stone"]]

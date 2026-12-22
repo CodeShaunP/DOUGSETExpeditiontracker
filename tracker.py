@@ -10,6 +10,17 @@ from detector import SAME_RUNE, Detector, same_row, similarity
 
 REOPEN_SECONDS = 60    # reopening the same Remnant within this time changes the choice
 CLOSED_SECONDS = 1.0
+KNOWN = Path(__file__).parent / "assets" / "runes"     # one picture per rune, named after it
+
+
+def load_known(folder=KNOWN):
+    return {p.stem: cv2.imread(str(p)) for p in sorted(Path(folder).glob("*.png"))}
+
+
+def closest(runes, image):
+    """Key of the picture in `runes` that shows the same rune, or None."""
+    best = max(runes, key=lambda k: similarity(runes[k], image), default=None)
+    return best if best and similarity(runes[best], image) >= SAME_RUNE else None
 
 
 class Tracker:
@@ -33,6 +44,8 @@ class Tracker:
             except (ValueError, KeyError):
                 state.replace(state.with_suffix(".broken.json"))
         self.runes = {p.stem: cv2.imread(str(p)) for p in self.images.glob("rune*.png")}
+        self.known = load_known()
+        self._recognized = {k: closest(self.known, v) for k, v in self.runes.items()}
 
     def scan(self, frame, now=None):
         now = time.monotonic() if now is None else now
@@ -71,11 +84,12 @@ class Tracker:
                 and all(same_row(a, b) for a, b in zip(rows, self.rows)))
 
     def _identify(self, image):
-        best = max(self.runes, key=lambda k: similarity(self.runes[k], image), default=None)
-        if best and similarity(self.runes[best], image) >= SAME_RUNE:
+        best = closest(self.runes, image)
+        if best:
             return best
         rune = f"rune{max((int(k[4:]) for k in self.runes), default=0) + 1:03d}"
         self.runes[rune] = image
+        self._recognized[rune] = closest(self.known, image)
         cv2.imwrite(str(self.images / f"{rune}.png"), image)
         return rune
 
@@ -101,6 +115,10 @@ class Tracker:
                 self._drop(0)
             self._last_click = None
             self._save()
+
+    def name(self, rune):
+        """The name typed for a rune, else the one it is recognized by, else None."""
+        return self.names.get(rune) or self._recognized.get(rune)
 
     def rename(self, rune, name):
         with self.lock:
