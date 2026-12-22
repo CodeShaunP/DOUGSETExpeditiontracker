@@ -191,16 +191,21 @@ class Overlay:
             tk.Label(line, text=n + 1, bg=BG, fg=DIM, width=2, font=("Segoe UI", 9)).pack(side="left")
             self._button(line, "✕", lambda n=n: t.remove(n)).pack(side="right", padx=(8, 0))
             info = tk.Frame(line, bg=BG)
-            for rune in choice["carried"]:
-                self._picture(line, t.runes.get(rune), 42).pack(side="left", padx=3)
-                name = self._button(info, t.name(rune) or "Name this rune", lambda r=rune: self._rename(r))
+            names = tk.Frame(info, bg=BG)
+            names.pack(anchor="w")
+            for i, rune in enumerate(choice["carried"]):
+                if i:
+                    tk.Label(names, text="+", bg=BG, fg=DIM, font=("Segoe UI", 10)).pack(side="left", padx=2)
+                if not t.name(rune):        # only a rune without a name needs its picture
+                    self._picture(names, t.runes.get(rune), 30).pack(side="left", padx=(0, 4))
+                name = self._button(names, t.name(rune) or "Name this rune", lambda r=rune: self._rename(r))
                 name.config(font=("Segoe UI", 10, "bold"))
                 if t.name(rune):
                     name.config(fg=FG)
                     name.bind("<Leave>", lambda e: e.widget.config(fg=FG))
-                name.pack(anchor="w")
+                name.pack(side="left")
             if not choice["carried"]:
-                tk.Label(info, text="No rune carried", bg=BG, fg=DIM, font=("Segoe UI", 10)).pack(anchor="w")
+                tk.Label(names, text="No rune carried", bg=BG, fg=DIM, font=("Segoe UI", 10)).pack(anchor="w")
             self._picture(info, cv2.imread(str(t.folder / choice["reward"])), 20).pack(anchor="w")
             info.pack(side="left", padx=6)
 

@@ -19,7 +19,7 @@ Drag the window by its title, somewhere that doesn't cover the panel.
 - Click another combination in the same panel to change the choice. This also works if you close the panel and
   reopen it within a minute.
 - Runes the tracker knows are named automatically. For any other, click **Name this rune** once; the name is
-  remembered. Click a name to change it.
+  remembered. Click a name to change it. Only runes without a name are shown as a picture.
 - The table beside the list shows the runes you still **need** on the left and the ones you **have**, carried in this
   expedition, on the right. Purple runes have purple names. **Hide table** makes the window small again. The runes and
   their order are in `runelist.py`.
