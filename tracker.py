@@ -8,6 +8,7 @@ from pathlib import Path
 import cv2
 
 from detector import SAME_RUNE, Detector, same_row, similarity
+from reader import read_line
 from runelist import GROUPS, listed
 
 REOPEN_SECONDS = 60    # reopening the same Remnant within this time changes the choice
@@ -75,6 +76,17 @@ class Tracker:
             self._last_click = (self._panel, self.rows, now)
             self._save()
             return choice
+
+    def read_loot(self):
+        """Reads the loot names that are still only pictures. Slow, so not done in click()."""
+        with self.lock:
+            todo = [c for c in self.choices if "loot" not in c]
+        for choice in todo:
+            image = cv2.imread(str(self.folder / choice["reward"]))
+            loot = "" if image is None else read_line(image)
+            with self.lock:
+                choice["loot"] = loot
+                self._save()
 
     def _changes_last(self, now):
         if not self._last_click:

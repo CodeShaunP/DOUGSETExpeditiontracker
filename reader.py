@@ -1,0 +1,14 @@
+"""Reads a line of game text from a picture."""
+from functools import cache
+
+
+@cache
+def _engine():
+    from rapidocr import RapidOCR       # takes a moment to load, and only loot needs it
+    return RapidOCR(params={"Global.log_level": "error"})
+
+
+def read_line(image):
+    """The text in a BGR picture of one line, or "" if there is none."""
+    texts = _engine()(image, use_det=False, use_cls=False, use_rec=True).txts
+    return texts[0].strip() if texts else ""

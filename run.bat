@@ -1,9 +1,11 @@
 @echo off
 cd /d "%~dp0"
-if not exist .venv\ready (
+rem .venv\ready is a copy of the requirements that were installed. Install again when they change.
+fc /b requirements.txt .venv\ready >nul 2>&1
+if errorlevel 1 (
   py -3 -m venv .venv || goto :fail
   .venv\Scripts\python -m pip install -r requirements.txt || goto :fail
-  echo ok> .venv\ready
+  copy /y requirements.txt .venv\ready >nul || goto :fail
 )
 .venv\Scripts\python overlay.py %*
 if errorlevel 1 goto :fail

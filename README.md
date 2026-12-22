@@ -23,12 +23,17 @@ Drag the window by its title, somewhere that doesn't cover the panel.
 - The table beside the list shows the runes you still **need** on the left and the ones you **have**, carried in this
   expedition, on the right. Purple runes have purple names. **Hide table** makes the window small again. The runes and
   their order are in `runelist.py`.
+- Beside each loot is its price on [poe.ninja](https://poe.ninja/poe2/economy), for the whole stack: in divine orbs from
+  1 divine up, else in exalted orbs. Choose the league under **Settings**. "no price" means poe.ninja doesn't list the
+  item in that league; unique items are not looked up.
 - **✕** on a line removes it. **New expedition** clears the list and the table but keeps the names.
 
 The list is saved in `data`, so closing the overlay loses nothing.
 
 ## Good to know
 
+- Prices come straight from poe.ninja, at most once an hour, and are kept in `data`. poe.ninja asks apps with many
+  users to fetch prices through a server of their own, so set one up before sharing this widely.
 - It only takes screenshots and notices left clicks. It never sends input to the game or reads its memory.
 - The gold outline around the combination under the mouse can hide its spikes. The carried slot is the same for every
   combination of a Remnant, so it is then taken from the other rows.

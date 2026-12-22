@@ -7,11 +7,12 @@ import time
 import tkinter as tk
 import traceback
 from pathlib import Path
-from tkinter import simpledialog
+from tkinter import simpledialog, ttk
 
 import cv2
 import numpy as np
 
+from prices import Prices
 from runelist import PURPLE
 from tracker import Tracker, closest
 
@@ -88,8 +89,10 @@ class Game:
 class Overlay:
     def __init__(self, tracker, game=None):
         self.tracker, self.game = tracker, game
+        self.prices = Prices(tracker.folder)
+        self.settings = None
         self.area = None
-        self.error = None
+        self.error = self.loot_error = None
         self.root = root = tk.Tk()
         root.title("Carried runes")
         root.overrideredirect(True)
@@ -105,6 +108,7 @@ class Overlay:
         title.pack(side="left", padx=8, pady=5)
         self._button(head, "✕", root.destroy).pack(side="right", padx=6)
         self._button(head, "New expedition", tracker.reset).pack(side="right", padx=6)
+        self._button(head, "Settings", self._open_settings).pack(side="right", padx=6)
         for w in (head, title):
             w.bind("<Button-1>", self._grab)
             w.bind("<B1-Motion>", self._drag)
@@ -123,6 +127,8 @@ class Overlay:
         if game:
             game.keep_focus(root)
             threading.Thread(target=self._scan_loop, daemon=True).start()
+        threading.Thread(target=self._loot_loop, daemon=True).start()
+        threading.Thread(target=self._price_loop, daemon=True).start()
         self._tick()
 
     @staticmethod
@@ -162,6 +168,64 @@ class Overlay:
                     self.error = f"Scan failed: {e}"
                 time.sleep(max(0.05, SCAN_SECONDS - (time.monotonic() - start)))
 
+    def _loot_loop(self):
+        while True:
+            try:
+                self.tracker.read_loot()
+            except Exception as e:      # the runes still work without it
+                traceback.print_exc()
+                self.loot_error = f"Can't read loot names: {e}"
+                return
+            time.sleep(0.2)
+
+    def _price_loop(self):
+        while True:
+            try:
+                # Nothing is fetched while there is no loot to price.
+                if (self.tracker.choices or self.tracker.rows) and self.prices.refresh():
+                    self.tracker.changed = True
+            except Exception as e:
+                traceback.print_exc()
+                self.prices.error = f"Can't update prices: {e}"
+                time.sleep(60)
+            time.sleep(0.5)
+
+    def _open_settings(self):
+        if self.settings and self.settings.winfo_exists():
+            self.settings.lift()
+            return
+        self.settings = window = tk.Toplevel(self.root, bg=BG, padx=12, pady=10)
+        window.title("Settings")
+        window.attributes("-topmost", True)
+        window.resizable(False, False)
+        window.geometry(f"+{self.root.winfo_x() + 40}+{self.root.winfo_y() + 40}")
+        tk.Label(window, text="League for prices", bg=BG, fg=FG, font=("Segoe UI", 10)).pack(anchor="w")
+        league = ttk.Combobox(window, state="readonly", width=34, font=("Segoe UI", 10))
+        # The list is as new as the last prices, so read it each time it opens.
+        league.config(postcommand=lambda: league.config(values=self._leagues()))
+        league.set(self.prices.league)
+        league.pack(anchor="w", pady=(2, 8))
+        when = tk.Label(window, bg=BG, fg=DIM, font=("Segoe UI", 9), justify="left", wraplength=280)
+        when.pack(anchor="w")
+
+        def choose(_):
+            self.prices.choose(league.get())
+            self.tracker.changed = True
+
+        def show_age():
+            updated = self.prices.updated()
+            when.config(text=self.prices.error or (
+                f"Prices from poe.ninja, {max(0, int((time.time() - updated) / 60))} min old" if updated
+                else "Prices come from poe.ninja. They are loaded once a Remnant is open or loot is listed."))
+            when.after(1000, show_age)
+
+        league.bind("<<ComboboxSelected>>", choose)
+        show_age()
+
+    def _leagues(self):
+        leagues, chosen = self.prices.leagues, self.prices.league
+        return leagues if chosen in leagues else [chosen, *leagues]
+
     def _tick(self):
         if self.game:
             at, area = self.game.clicked(), self.area
@@ -174,6 +238,7 @@ class Overlay:
                               "Waiting for Path of Exile 2 to be in front" if not self.area else
                               f"Reading {len(self.tracker.rows)} combination(s): click one" if self.tracker.rows
                               else "Open a Remnant's Runeshape Combinations")
+        text = "\n".join(filter(None, (text, self.loot_error, self.prices.error)))
         if self.status["text"] != text:
             self.status.config(text=text)
         self.root.after(15, self._tick)
@@ -206,7 +271,12 @@ class Overlay:
                 name.pack(side="left")
             if not choice["carried"]:
                 tk.Label(names, text="No rune carried", bg=BG, fg=DIM, font=("Segoe UI", 10)).pack(anchor="w")
-            self._picture(info, cv2.imread(str(t.folder / choice["reward"])), 20).pack(anchor="w")
+            loot = tk.Frame(info, bg=BG)
+            loot.pack(anchor="w")
+            self._picture(loot, cv2.imread(str(t.folder / choice["reward"])), 20).pack(side="left")
+            price = self.prices.price(choice["loot"]) if "loot" in choice else "…"
+            tk.Label(loot, text=price, bg=BG, fg=GOLD if price[0].isdigit() or price[0] == "<" else DIM,
+                     font=("Segoe UI", 10, "bold")).pack(side="left", padx=(8, 0))
             info.pack(side="left", padx=6)
 
         self._draw_table()
