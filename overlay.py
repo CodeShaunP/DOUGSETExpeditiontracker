@@ -572,7 +572,6 @@ def data_folder():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", help="try a saved screenshot instead of the game; picks its first row")
-    parser.add_argument("--data", default=str(Path(__file__).parent / "data"), help="where runes are saved")
     parser.add_argument("--relay", help="address of another party relay, such as a test one")
     parser.add_argument("--data", default=data_folder(), help="where runes are saved")
     args = parser.parse_args()

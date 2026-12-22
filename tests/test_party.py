@@ -1,10 +1,13 @@
 """Trackers playing together through a real relay on this computer."""
 import json
 import secrets
+import subprocess
+import sys
 import threading
 import time
 from contextlib import contextmanager
 from itertools import count
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -272,3 +275,9 @@ def test_replay():
 def test_typed_codes():
     assert read_code(" abcd-2345 ") == "ABCD2345" and read_code("ABCD2340") is None and read_code("ABC") is None
     assert read_code(new_code())
+
+
+def test_the_program_starts():
+    main = Path(party.__file__).with_name("overlay.py")
+    done = subprocess.run([sys.executable, main, "--help"], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0 and "--relay" in done.stdout, done.stderr
