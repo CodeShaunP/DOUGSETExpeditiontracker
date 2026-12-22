@@ -7,7 +7,7 @@ import pytest
 from test_overlay import screen     # also makes the tracker's modules importable
 from test_traverse import window    # noqa: F401, a fixture
 import rumours
-from rumours import COLORS, RANK, RANKS, SIZES, TRIES, Rumours, rank_of
+from rumours import COLORS, RANK, SIZES, TABLE, TRIES, Rumours, rank_of
 
 BOX = cv2.imread(str(Path(__file__).with_name("rumours.png")))
 AT = 301, 203
@@ -67,12 +67,11 @@ def test_a_bad_reading_is_not_kept(monkeypatch):
 
 
 def test_every_rumour_has_its_rank():
-    assert sum(map(len, RANKS.values())) == 20
-    for rank, texts in RANKS.items():
-        assert rank in COLORS
-        for text in texts:
-            assert rank_of(text) == rank
-            assert rank_of(text.replace("i", "l", 1).rstrip(".")) == rank       # read a bit wrong
+    assert len(TABLE) == 20
+    for rank, text, zone, why in TABLE:
+        assert rank in COLORS and zone and why
+        assert rank_of(text) == rank
+        assert rank_of(text.replace("i", "l", 1).rstrip(".")) == rank       # read a bit wrong
 
 
 def test_text_that_is_no_known_rumour():
@@ -104,3 +103,36 @@ def test_can_be_turned_off(window):
     assert window.rumours.wanted()
     window.prices.set("rumours", False)
     assert not window.rumours.wanted()
+
+
+def labels(widget):
+    texts = [widget["text"]] if widget.winfo_class() == "Label" else []
+    return texts + [text for child in widget.winfo_children() for text in labels(child)]
+
+
+@pytest.mark.parametrize("at", [(40, 120), (1900, 600)])
+def test_the_table_of_reasons_opens_and_closes(window, at):
+    root = window.root
+    root.geometry("+%d+%d" % at)
+    root.update()
+    window._toggle_reasons()
+    root.update()
+    table = window.reasons
+    shown = labels(table)
+    assert all(text in shown for line in TABLE for text in line)
+    left, right = table.winfo_x(), table.winfo_x() + table.winfo_width()
+    assert left >= 0 and right <= root.winfo_screenwidth()
+    assert table.winfo_y() >= 0 and table.winfo_y() + table.winfo_height() <= root.winfo_screenheight()
+    assert left >= root.winfo_x() + root.winfo_width() or right <= root.winfo_x()       # the tracker stays visible
+    window._toggle_reasons()
+    assert not table.winfo_exists()
+    window._tick()
+
+
+def test_the_button_is_at_the_bottom_right(window):
+    window.root.update()
+    foot = window.status.master
+    button = next(w for w in foot.winfo_children() if w["text"] == "Rumour ranks")
+    right = window.root.winfo_rootx() + window.root.winfo_width()
+    assert right - button.winfo_rootx() - button.winfo_width() < 15
+    assert button.winfo_rooty() > window.total.winfo_rooty()

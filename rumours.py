@@ -18,16 +18,40 @@ from labels import AWAY, CLEAR, STRIP
 from pictures import read_picture
 from reader import read_line
 
-# Best rank first. A rumour that isn't here gets "?".
-RANKS = {
-    "S": ["Fallen stars...", "Unknown ruins...", "Origin of the fall..."],
-    "A": ["End of the circle...", "Endless cliffs", "Sulphite!", "Bleak and awful...", "Reflective waters...",
-          "A good fellow...", "Crazed Chieftain..."],
-    "B": ["Cold as ice...", "Somethin' fishy...", "Warm but risky...", "It's dry at least...",
-          "Nothin' to drink...", "All that glitters..."],
-    "C": ["The last to fall...", "Wild roaming free...", "Almost paradise."],
-    "D": ["Stardrinker..."],
-}
+# Best first: rank, rumour, the zone it means and why it has that rank. Any other rumour gets "?".
+TABLE = [
+    ("S", "Fallen stars...", "Moor of Fallen Skies",
+     "The best Remnant rumour: a Grand Expedition with buffed Remnants, including a 10-rune one."),
+    ("S", "Unknown ruins...", "Exhumed Ruins",
+     "Blasting all three leylines activates a Precursor Tower that reveals a free region, so the Logbook pays for "
+     "itself."),
+    ("S", "Origin of the fall...", "Obscure Island",
+     "Olroth and his Shattered Triskelion, the item you need for the Aberration."),
+    ("A", "End of the circle...", "Sprawling Jungle", "Medved, the Fallen Seer, a boss worth farming."),
+    ("A", "Endless cliffs", "Craggy Peninsula",
+     "Maps and Grand Expeditions with more item rarity and extra Rogue Exiles."),
+    ("A", "Sulphite!", "Scorched Cay", "More item rarity, plus a hidden boss you can free to eat sulphite deposits."),
+    ("A", "Bleak and awful...", "Barren Atoll", "Several extra Strongboxes, buried and in a Smuggler's Den."),
+    ("A", "Reflective waters...", "The Fractured Lake", "A unique map with a special ring base at the end."),
+    ("A", "A good fellow...", "Moment of Zen", "The Nameless Seer, who grants a random unique item."),
+    ("A", "Crazed Chieftain...", "The Jade Isles",
+     "A map boss with a chance at the Rakiata's Flow Lineage support, but the map can be failed on death."),
+    ("B", "Cold as ice...", "Frigid Bluffs",
+     "Vaal relics add old Expedition buffs and rewards to the chain, and bosses wait frozen in ice: good, but only "
+     "for a strong build."),
+    ("B", "Somethin' fishy...", "Bleached Shoals",
+     "Clam chests with Pearlescent Amulets (elemental resistances), worth it if the amulets sell."),
+    ("B", "Warm but risky...", "Grazed Prairie", "Azmeri wisps, experience, Beyond and hoards: a fine all-round zone."),
+    ("B", "It's dry at least...", "Sloughed Gully", "Several Woodman's Locker chests behind stronger monsters."),
+    ("B", "Nothin' to drink...", "Stagnant Basin", "Oil derricks with large explosions, fine but nothing special."),
+    ("B", "All that glitters...", "Castaway", "A unique map with a huge amount of gold, best when you need gold."),
+    ("C", "The last to fall...", "Mournful Cliffside", "Vorana: needed for the quest, later only if her drops sell."),
+    ("C", "Wild roaming free...", "Lush Isle",
+     "More experience, Coalesced Corruption and totems: good for levelling, weak for profit."),
+    ("C", "Almost paradise.", "Untainted Paradise", "Extra experience but no item drops, so only for experience."),
+    ("D", "Stardrinker...", "Secluded Temple",
+     "Uhtred with only a small chance at the Drained Mana Rune, rarely worth the Logbook."),
+]
 COLORS = {"S": "#ff8c1a", "A": "#ffd34d", "B": "#3fe04f", "C": "#5aa9ff", "D": "#c77dff", "?": "#a8a8a8"}
 ALIKE = .75                 # of the letters; two different rumours share 0.6 at most
 
@@ -52,7 +76,7 @@ def _letters(text):
     return re.sub(r"[^a-z]", "", text.lower())
 
 
-_KNOWN = {_letters(rumour): rank for rank, rumours in RANKS.items() for rumour in rumours}
+_KNOWN = {_letters(rumour): rank for rank, rumour, _, _ in TABLE}
 
 
 def rank_of(text):
@@ -113,7 +137,7 @@ class Rumours:
     def _read(self, line):
         for old, rank in self._lines:
             # Without a rank, it may have been read badly while the box was still appearing.
-            if rank in RANKS and cv2.matchTemplate(line, old[3:-3, 3:-3], cv2.TM_CCOEFF_NORMED).max() > .95:
+            if rank not in (None, "?") and cv2.matchTemplate(line, old[3:-3, 3:-3], cv2.TM_CCOEFF_NORMED).max() > .95:
                 return rank
         return rank_of(read_line(line))
 
