@@ -7,5 +7,10 @@
   "durable_objects": { "bindings": [{ "name": "PARTY", "class_name": "Party" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Party"] }],
   // Connections one address may open, so nobody can guess party codes.
-  "ratelimits": [{ "name": "CONNECTS", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }]
+  "ratelimits": [{ "name": "CONNECTS", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }],
+  // A pull request gets a relay of its own to try, with parties of its own.
+  "previews": {
+    "durable_objects": { "bindings": [{ "name": "PARTY", "class_name": "Party" }] },
+    "ratelimits": [{ "name": "CONNECTS", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } }]
+  }
 }
