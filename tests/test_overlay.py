@@ -268,3 +268,10 @@ def test_carried_runes_are_named(tmp_path, scale, size):
         "Celestial", "Soul", "Bloodletting", "Rage", "Sky", "Tempest"]
     carried = t.click(100 + 500 * scale, 60 + 180 * scale, 1)["carried"]
     assert [t.name(r) for r in carried] == ["Celestial", "Sky"]
+
+
+def test_cutting_a_crop_with_room_above():
+    """The dark gap above this row once passed for the tiles' top border."""
+    row = cv2.imread(str(Path(__file__).with_name("rebirth.png")))
+    known = load_known()
+    assert [closest(known, image) for image in cut(row, 5)] == ["Celestial", "Time", "Rage", "Bloodletting", "Rebirth"]
