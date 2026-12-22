@@ -41,8 +41,9 @@ is installed until you click it. **Settings** has **Check for updates**. An upda
   meanwhile. **Settings** lets you choose a key for that, which works while the game is in front, and can turn the marks
   off altogether.
 - On the atlas, the **Uncharted Waters** box gets a rank from S (best) to D beside each island rumour, so you can pick
-  where to use a logbook. "?" is a rumour without a rank. The ranks are in `rumours.py`, and **Settings** can turn them
-  off. This needs the game in English.
+  where to use a logbook. "?" is a rumour without a rank. **Rumour ranks**, at the bottom right of the window, opens a
+  table with the zone behind each rumour and why it has its rank. The table is in `rumours.py`, and **Settings** can
+  turn the ranks on the game screen off. They need the game in English.
 - **✕** on a line removes it. **New expedition** clears the list and the table but keeps the names.
 - Clicking **Traverse** on the atlas does the same as **New expedition**, so every new map starts with an empty list.
   The bottom line of the window says so for a few seconds. This needs the game in English.

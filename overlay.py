@@ -13,12 +13,12 @@ from tkinter import simpledialog, ttk
 import cv2
 import numpy as np
 
-from labels import Labels, currency_picture
+from labels import AWAY, Labels, currency_picture
 from marks import Marks, MapWatch
 from party import Party, read_code
 from pictures import read_picture
 from prices import Prices
-from rumours import Ranks, RumourWatch
+from rumours import COLORS, TABLE, Ranks, RumourWatch
 from runelist import PURPLE
 from tracker import NAMED, Tracker, closest
 from traverse import around, on_button
@@ -165,7 +165,7 @@ class Overlay:
         self.party = Party(tracker, relay)
         self.prices = Prices(tracker.folder)
         self.updates = Updates(tracker.folder)
-        self.settings = self.party_window = self._shown = None
+        self.settings = self.party_window = self.reasons = self._shown = None
         self.area = None
         self.frame = None           # the last screenshot of the game, from the scan loop
         self.screen = None          # for screenshots from the window's own thread
@@ -209,9 +209,12 @@ class Overlay:
         self.table.pack(side="right", anchor="n", padx=(16, 0))
         self.total = tk.Frame(frame, bg=PANEL)
         self.total.pack(fill="x")
-        self.status = tk.Label(frame, bg=BG, fg=DIM, font=("Segoe UI", 9), anchor="w",
+        foot = tk.Frame(frame, bg=BG)
+        foot.pack(fill="x", padx=8, pady=6)
+        self._button(foot, "Rumour ranks", self._toggle_reasons).pack(side="right", anchor="s", padx=(12, 0))
+        self.status = tk.Label(foot, bg=BG, fg=DIM, font=("Segoe UI", 9), anchor="w",
                                justify="left", wraplength=300)
-        self.status.pack(fill="x", padx=8, pady=6)
+        self.status.pack(side="left", fill="x")
         root.update_idletasks()
         if game:
             game.keep_focus(root)
@@ -244,10 +247,59 @@ class Overlay:
         return b
 
     def _grab(self, e):
-        self.grip = e.x_root - self.root.winfo_x(), e.y_root - self.root.winfo_y()
+        window = e.widget.winfo_toplevel()
+        self.grip = e.x_root - window.winfo_x(), e.y_root - window.winfo_y()
 
     def _drag(self, e):
-        self.root.geometry(f"+{e.x_root - self.grip[0]}+{e.y_root - self.grip[1]}")
+        e.widget.winfo_toplevel().geometry(f"+{e.x_root - self.grip[0]}+{e.y_root - self.grip[1]}")
+
+    def _toggle_reasons(self):
+        """Opens or closes the table that tells why each island rumour has its rank."""
+        if self.reasons and self.reasons.winfo_exists():
+            self.reasons.destroy()
+            return
+        # Without a title bar, like the tracker's own window: it must not take focus from the game, as the
+        # ranks beside the rumours are only there while the game is in front.
+        self.reasons = window = tk.Toplevel(self.root, bg=GOLD)
+        window.overrideredirect(True)
+        window.attributes("-topmost", True)
+        window.geometry(AWAY)
+        frame = tk.Frame(window, bg=BG)
+        frame.pack(padx=1, pady=1)
+        head = tk.Frame(frame, bg=PANEL)
+        head.pack(fill="x")
+        title = tk.Label(head, text="Island rumours", bg=PANEL, fg=GOLD, font=("Segoe UI", 11, "bold"))
+        title.pack(side="left", padx=8, pady=5)
+        self._button(head, "✕", window.destroy).pack(side="right", padx=6)
+        for w in (head, title):
+            w.bind("<Button-1>", self._grab)
+            w.bind("<B1-Motion>", self._drag)
+        table = tk.Frame(frame, bg=BG)
+        table.pack(padx=8, pady=6)
+        for column, text in enumerate(("Rank", "Rumour", "Zone", "Why it is rated here")):
+            tk.Label(table, text=text, bg=BG, fg=DIM, font=("Segoe UI", 9)
+                     ).grid(row=0, column=column, sticky="w", padx=6)
+        for n, line in enumerate(TABLE):
+            rank, rumour, zone, why = line
+            tk.Frame(table, bg=LINE, height=1).grid(row=2 * n + 1, column=0, columnspan=4, sticky="ew")
+            for column, (text, color, bold) in enumerate((
+                    (rank, COLORS[rank], "bold"), (rumour, FG, "bold"), (zone, FG, "normal"), (why, FG, "normal"))):
+                tk.Label(table, text=text, bg=BG, fg=color, font=("Segoe UI", 9, bold), justify="left",
+                         wraplength=460 if column == 3 else 0
+                         ).grid(row=2 * n + 2, column=column, sticky="nw", padx=6, pady=1)
+        window.update_idletasks()
+        if self.game:
+            self.game.keep_focus(window)
+        # Beside the tracker, on the side with more room if it doesn't fit on the right. All monitors together are one big "vroot".
+        root, width, height = self.root, window.winfo_reqwidth(), window.winfo_reqheight()
+        left, top = root.winfo_vrootx(), root.winfo_vrooty()
+        right, bottom = left + root.winfo_vrootwidth(), top + root.winfo_vrootheight()
+        x = root.winfo_x() + root.winfo_width() + 8
+        if x + width > right and root.winfo_x() - left > right - x:
+            x = root.winfo_x() - width - 8
+        x = max(left, min(x, right - width))
+        y = max(top, min(root.winfo_y(), bottom - height))
+        window.geometry(f"+{x}+{y}")
 
     def _toggle_table(self):
         if self.table.winfo_manager():
@@ -613,7 +665,8 @@ class Overlay:
             names = [name(rune) or "Unnamed rune" for rune in choice["carried"]]
             words[choice["id"]] = [(n, GOLD if n == "Opulent" else VIOLET if n in PURPLE else FG) for n in names]
         covered = self.marks.show(self.map.places if self._marks_shown() else {}, words, area)
-        for window in (self.root, self.labels.window, self.ranks.window, self.settings, self.party_window):
+        for window in (self.root, self.labels.window, self.ranks.window, self.settings, self.party_window,
+                       self.reasons):
             if window and window.winfo_exists():
                 x, y = window.winfo_rootx(), window.winfo_rooty()
                 covered.append((x, y, x + window.winfo_width(), y + window.winfo_height()))
