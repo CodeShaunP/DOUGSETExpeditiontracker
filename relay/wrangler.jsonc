@@ -1,0 +1,11 @@
+{
+  // "name" must stay the same as the Worker's name in the Cloudflare dashboard.
+  "name": "expedition-relay",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "durable_objects": { "bindings": [{ "name": "PARTY", "class_name": "Party" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Party"] }],
+  // Connections one address may open, so nobody can guess party codes.
+  "ratelimits": [{ "name": "CONNECTS", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }]
+}
