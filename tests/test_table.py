@@ -7,7 +7,7 @@ from tracker import Tracker, load_known
 def test_table_order():
     names = [n for g in GROUPS for n in g]
     assert names[:7] == ["Opulent", "Power", "Death", "Bond", "Oath", "Time", "Rebirth"]
-    assert len(names) == len(set(names)) == 33 and set(load_known()) <= set(names)
+    assert len(names) == len(set(names)) == 33 and set(load_known()) == set(names)
     rest = names[7:]
     assert [n in PURPLE for n in rest] == sorted((n in PURPLE for n in rest), reverse=True)
 
