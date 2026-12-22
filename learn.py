@@ -10,9 +10,16 @@ import sys
 from pathlib import Path
 
 import cv2
+import numpy as np
 
-from detector import PITCH, SAME_RUNE, TILE, _edge, _interior, _is_tile, similarity
+from detector import PITCH, SAME_RUNE, TILE, _interior, _is_tile, similarity
 from tracker import KNOWN, load_known
+
+
+def _frame(picture, x, y):
+    """How well a tile's dark border fits here: the contrast on its weakest side."""
+    v = picture[y:y + TILE, x:x + TILE].max(axis=2).astype(float)
+    return min(np.median(side[5:8]) - np.median(side[:2]) for side in (v, v[::-1], v.T, v.T[::-1]))
 
 
 def cut(picture, count):
@@ -23,10 +30,10 @@ def cut(picture, count):
     spots = [(x, y) for x, y in spots if all(_is_tile(picture, x + i * PITCH, y) for i in range(count))]
     if not spots:
         raise ValueError(f"can't find a row of {count} runes")
-    x, y = max(spots, key=lambda s: sum(_edge(picture, s[0] + i * PITCH, s[1]) for i in range(count)))
+    x, y = max(spots, key=lambda s: sum(_frame(picture, s[0] + i * PITCH, s[1]) for i in range(count)))
     # The tile borders fit just as well one rune along if a name is missing.
     for side in (x - PITCH, x + count * PITCH):
-        if _is_tile(picture, side, y) and _edge(picture, side, y) > 40:
+        if _is_tile(picture, side, y) and _frame(picture, side, y) > 40:
             raise ValueError(f"there are more than {count} runes in the picture")
     return [_interior(picture, x + i * PITCH, y).copy() for i in range(count)]
 
