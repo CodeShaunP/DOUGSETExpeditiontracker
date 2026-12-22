@@ -3,10 +3,11 @@
 // A tracker opens wss://…/party/CODE and says hello:
 //   {type: "hello", member: "<secret id>", create: true or false, spots: true}
 // Then it may send these, each with a number `n` that the answer repeats as `ack`:
-//   {type: "pick", pick: {id, carried, loot, remnant, spot}}   adds a pick, or changes it
+//   {type: "pick", pick: {id, carried, loot, remnant, slots, elsewhere, spot}}   adds a pick, or changes it
 //   {type: "update", pick: {id, carried, loot, spot}}          changes a pick only if it is still there
 //   {type: "remove", id}
 //   {type: "clear", ids}                                  only from the host, who created the party
+// `slots` are the places of the carried runes, `elsewhere` the ids of picks known to be in another remnant.
 // After every change everyone gets {type: "list", picks, people, host}.
 // A spot is a tiny drawing of the map's walls around the remnant. Trackers up to 1.1.3 don't know spots,
 // so only those that say so in their hello get them.
@@ -106,15 +107,16 @@ export class Party extends DurableObject {
   change(member, { type, pick, id, ids }) {
     const picks = this.party.picks;
     if (type === "pick" || type === "update") {
+      const elsewhere = isList(pick?.elsewhere, MAX_PICKS, (other) => isText(other, 32)) ? pick.elsewhere : [];
       pick = clean(pick);
       if (!pick) return;
       let at = picks.findIndex((p) => p.id === pick.id);
       if (type === "update") {
         if (at < 0) return;
-        picks[at] = { ...pick, remnant: picks[at].remnant, spot: pick.spot ?? picks[at].spot };
+        picks[at] = { ...pick, remnant: picks[at].remnant, slots: picks[at].slots, spot: pick.spot ?? picks[at].spot };
       } else {
         // Someone else may have picked in the same remnant already. Each counts once.
-        if (at < 0) at = picks.findIndex((p) => sameRemnant(p.remnant, pick.remnant));
+        if (at < 0) at = picks.findIndex((p) => !elsewhere.includes(p.id) && sameRemnant(p, pick));
         if (at >= 0) picks[at] = { ...pick, spot: pick.spot ?? picks[at].spot };        // the remnant didn't move
         else if (picks.length < MAX_PICKS) picks.push(pick);
         else return;
@@ -142,7 +144,7 @@ export class Party extends DurableObject {
   // The list for everyone. `ack` goes to the one whose message it answers.
   send(sender, ack) {
     if (!this.party) return;
-    const withSpots = this.party.picks.map(({ remnant, ...rest }) => rest);
+    const withSpots = this.party.picks.map(({ remnant, slots, ...rest }) => rest);
     const without = withSpots.map(({ spot, ...rest }) => rest);
     const people = this.people().size;
     for (const socket of this.sockets()) {
@@ -173,13 +175,16 @@ function clean(pick) {
   if (isText(pick.loot, 100)) result.loot = pick.loot;
   if (isText(pick.spot, MAX_SPOT) && /^[A-Za-z0-9+/]+=*$/.test(pick.spot)) result.spot = pick.spot;
   if (isList(pick.remnant, 12, (row) => isList(row, 10, (name) => isText(name, 40)))) result.remnant = pick.remnant;
+  if (isList(pick.slots, 10, (slot) => Number.isInteger(slot) && slot >= 0 && slot < 20)) result.slots = pick.slots;
   return result;
 }
 
 // A remnant is the runes of all its combinations, "" for one that wasn't recognized. A tooltip can hide
-// a rune or a row from one player, so most rows have to be the same, not all.
-function sameRemnant(a, b) {
+// a rune or a row from one player, so most rows have to be the same, not all. Two remnants
+// can offer the same combinations and carry another slot. The tracker has the same rule, in tracker.py.
+function sameRemnant({ remnant: a, slots: s = [] }, { remnant: b, slots: t = [] }) {
   if (!a?.length || !b?.length) return false;
+  if (!s.every((slot) => t.includes(slot)) && !t.every((slot) => s.includes(slot))) return false;
   const left = [...b];
   let same = 0;
   for (const row of a) {

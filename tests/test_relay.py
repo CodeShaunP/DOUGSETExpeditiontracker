@@ -97,6 +97,17 @@ def test_a_remnant_counts_once(relay, party):
     assert ids(friend.pick("d")) == ["b", "other", "c", "d"]        # unknown remnant
 
 
+def test_equal_remnants(relay, party):
+    """The same combinations, but another carried slot or known to be somewhere else."""
+    _, host = party
+    host.pick("a", remnant=ROWS, slots=[2])
+    assert ids(host.pick("b", remnant=ROWS, slots=[1])) == ["a", "b"]
+    assert host.do(type="update", pick={"id": "b", "carried": ["Bond"]})["picks"][1] == {"id": "b", "carried": ["Bond"]}
+    assert ids(host.pick("c", remnant=ROWS, slots=[1])) == ["a", "c"]
+    assert ids(host.pick("d", remnant=ROWS, slots=[1], elsewhere=["c"])) == ["a", "c", "d"]
+    assert ids(host.pick("e", remnant=ROWS)) == ["e", "c", "d"]        # an older tracker doesn't tell the slot
+
+
 def test_update_never_brings_a_pick_back(relay, party):
     _, host = party
     host.pick("a", remnant=ROWS)
