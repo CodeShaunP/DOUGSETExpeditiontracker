@@ -30,6 +30,15 @@ BG, PANEL, FG, DIM, GOLD = "#17130f", "#241d16", "#e8dcc4", "#95876f", "#d9a441"
 VIOLET, LINE = "#c79bff", "#4a3d2c"
 
 
+CTRL, SHIFT, ALT, ESCAPE = 0x11, 0x10, 0x12, 0x1B
+HOLD = {CTRL: "Ctrl", SHIFT: "Shift", ALT: "Alt"}
+# Not for a shortcut: left and right click, the keys held with another one, and codes that aren't a key.
+NO_SHORTCUT = {1, 2, 3, *HOLD, *range(0xA0, 0xA6), 0x5B, 0x5C, 0xE5, 0xE7, 0xFF}
+KEY_NAMES = {4: "Middle mouse", 5: "Mouse 4", 6: "Mouse 5", 0x13: "Pause", 0x21: "Page Up", 0x22: "Page Down",
+             0x23: "End", 0x24: "Home", 0x25: "Left", 0x26: "Up", 0x27: "Right", 0x28: "Down", 0x2C: "Print Screen",
+             0x2D: "Insert", 0x2E: "Delete", 0x6F: "Num /", 0x90: "Num Lock"}
+
+
 class Game:
     """The game window, read through ordinary Windows calls. Never sends it input."""
 
@@ -85,6 +94,17 @@ class Game:
             return None        # on the overlay or another window
         return p.x, p.y
 
+    def is_down(self, key):
+        """Is this key or mouse button, a Windows key code, held down?"""
+        return bool(self.u.GetAsyncKeyState(key) & 0x8000)
+
+    def key_name(self, key):
+        if key in KEY_NAMES:
+            return KEY_NAMES[key]
+        text = self.c.create_unicode_buffer(64)
+        self.u.GetKeyNameTextW(self.u.MapVirtualKeyW(key, 0) << 16, text, 64)
+        return text.value or f"Key {key}"
+
     def keep_focus(self, tk_window, click_through=False):
         """The window never takes focus from the game. With `click_through`, clicks go to the game too."""
         hwnd = self.u.GetAncestor(self.w.HWND(tk_window.winfo_id()), 2)
@@ -95,6 +115,47 @@ class Game:
         if click_through:
             style |= 0x80000 | 0x20                     # LAYERED, TRANSPARENT
         put(hwnd, -20, get(hwnd, -20) | style)
+
+
+class Shortcut:
+    """One key that works while the game is in front. It is only listened to: the game gets it as well."""
+
+    def __init__(self, game, saved):
+        self.game = game
+        self.keys = saved or []         # Windows key codes: the ones to hold, then the key itself
+        self.held = True                # still down since it was last used or chosen
+        self.before = None              # while choosing: the keys that were down already
+
+    @property
+    def name(self):
+        return " + ".join(HOLD.get(k) or self.game.key_name(k) for k in self.keys)
+
+    def pressed(self):
+        """Was it pressed since the last call?"""
+        if not self.keys or self.before is not None:
+            return False
+        held, self.held = self.held, self.game.is_down(self.keys[-1])
+        return self.held and not held and all(map(self.game.is_down, self.keys[:-1]))
+
+    def choose(self):
+        """The next key pressed becomes the shortcut."""
+        self.before = self._down()
+
+    def chosen(self):
+        """To call again and again while choosing. True once that is over."""
+        down = self._down()
+        new = down - self.before
+        self.before &= down
+        if not new:
+            return False
+        key = min(new)
+        if key != ESCAPE:
+            self.keys = [k for k in HOLD if self.game.is_down(k)] + [key]
+        self.before, self.held = None, True
+        return True
+
+    def _down(self):
+        return {k for k in range(1, 255) if k not in NO_SHORTCUT and self.game.is_down(k)}
 
 
 class Overlay:
@@ -132,6 +193,10 @@ class Overlay:
             w.bind("<B1-Motion>", self._drag)
         self.toggle = self._button(head, "Hide table", self._toggle_table)
         self.toggle.pack(side="right", padx=6)
+        self.marks_button = self._button(head, "", self._toggle_marks)
+        self.marks_button.pack(side="right", padx=6)
+        self.on_map = tk.BooleanVar(root, self.prices.settings["on_map"])
+        self._name_marks_button()
         self.news = tk.Frame(frame, bg=BG)      # only there while a new version is ready
         self.news.pack(fill="x")
         self.news_shown = None
@@ -152,6 +217,7 @@ class Overlay:
             self.labels = Labels(root, self.prices.icon)
             game.keep_focus(self.labels.window, click_through=True)
             self.marks = Marks(root, lambda window: game.keep_focus(window, click_through=True), GOLD)
+            self.shortcut = Shortcut(game, self.prices.settings["marks_key"])
             self.map = MapWatch(tracker, game, lambda: self.prices.settings["on_map"])
             threading.Thread(target=self.map.loop, daemon=True).start()
             threading.Thread(target=self._scan_loop, daemon=True).start()
@@ -182,6 +248,21 @@ class Overlay:
         else:
             self.table.pack(side="right", anchor="n", padx=(16, 0))
         self.toggle.config(text="Hide table" if self.table.winfo_manager() else "Show table")
+
+    def _marks_shown(self):
+        return self.prices.settings["on_map"] and self.prices.settings["marks_shown"]
+
+    def _toggle_marks(self):
+        """Hides the marks on the game's map or shows them. Hidden ones keep their places."""
+        show = not self._marks_shown()
+        self.prices.set("marks_shown", show)
+        if show and not self.on_map.get():
+            self.on_map.set(True)
+            self.prices.set("on_map", True)
+        self._name_marks_button()
+
+    def _name_marks_button(self):
+        self.marks_button.config(text="Hide marks" if self._marks_shown() else "Show marks")
 
     def _scan_loop(self):
         import mss
@@ -251,10 +332,17 @@ class Overlay:
                        activebackground=BG, activeforeground=FG, selectcolor=PANEL, font=("Segoe UI", 10),
                        command=lambda: self.prices.set("on_screen", on_screen.get())
                        ).pack(anchor="w", pady=(8, 0))
-        on_map = tk.BooleanVar(window, self.prices.settings["on_map"])
-        tk.Checkbutton(window, text="Mark picked Remnants on the game's map", variable=on_map, bg=BG, fg=FG,
+
+        def use_marks():
+            self.prices.set("on_map", self.on_map.get())
+            self.prices.set("marks_shown", True)
+            self._name_marks_button()
+
+        tk.Checkbutton(window, text="Mark picked Remnants on the game's map", variable=self.on_map, bg=BG, fg=FG,
                        activebackground=BG, activeforeground=FG, selectcolor=PANEL, font=("Segoe UI", 10),
-                       command=lambda: self.prices.set("on_map", on_map.get())).pack(anchor="w")
+                       command=use_marks).pack(anchor="w")
+        if self.game:
+            self._shortcut_settings(window)
 
         tk.Label(window, text=f"Version {VERSION}", bg=BG, fg=FG, font=("Segoe UI", 10)
                  ).pack(anchor="w", pady=(12, 0))
@@ -286,6 +374,49 @@ class Overlay:
 
         league.bind("<<ComboboxSelected>>", choose)
         show_age()
+
+    def _shortcut_settings(self, window):
+        """The key that hides and shows the marks."""
+        shortcut = self.shortcut
+        row = tk.Frame(window, bg=BG)
+        row.pack(anchor="w", pady=(4, 0))
+        tk.Label(row, text="Key to hide or show the marks:", bg=BG, fg=FG, font=("Segoe UI", 10)).pack(side="left")
+        key = self._button(row, "", lambda: start())
+        key.config(bg=PANEL, fg=GOLD, padx=8, pady=2, font=("Segoe UI", 10, "bold"))
+        key.bind("<Leave>", lambda e: key.config(fg=GOLD))
+        key.pack(side="left", padx=6)
+        clear = self._button(row, "✕", lambda: save([]))
+        clear.pack(side="left")
+        tk.Label(window, text="It works while the game is in front, and the game gets it too. Choose one that does "
+                              "nothing there and that you don't type in chat, such as F8.",
+                 bg=BG, fg=DIM, font=("Segoe UI", 9), justify="left", wraplength=280).pack(anchor="w")
+
+        def save(keys):
+            shortcut.keys, shortcut.before = keys, None
+            self.prices.set("marks_key", keys)
+            key.config(text=shortcut.name or "None")
+
+        def start():
+            if shortcut.before is None:
+                window.focus_set()          # so that the key doesn't change the league
+                shortcut.choose()
+                key.config(text="Press a key, Esc to cancel")
+                wait()
+
+        def wait():
+            if shortcut.before is None:     # cleared meanwhile
+                return
+            if shortcut.chosen():
+                save(shortcut.keys)
+            else:
+                key.after(15, wait)
+
+        def closed(event):
+            if event.widget is window:
+                shortcut.before = None
+
+        window.bind("<Destroy>", closed, add="+")
+        save(shortcut.keys)
 
     def _new_expedition(self, start="S"):
         """Empties the list. In a party only the host can, or every member's new map would do it for all."""
@@ -411,6 +542,8 @@ class Overlay:
                     self.map.picked.append(choice["id"])
                 elif self._traverses(x, y, area):
                     self._new_expedition("New map: s")
+            if self.shortcut.pressed() and self.game.area():
+                self._toggle_marks()
             self._show_labels(area)
             self._show_marks(area)
         if self.tracker.changed:
@@ -466,7 +599,7 @@ class Overlay:
         for choice in self.tracker.choices:
             names = [name(rune) or "Unnamed rune" for rune in choice["carried"]]
             words[choice["id"]] = [(n, GOLD if n == "Opulent" else VIOLET if n in PURPLE else FG) for n in names]
-        covered = self.marks.show(self.map.places, words, area)
+        covered = self.marks.show(self.map.places if self._marks_shown() else {}, words, area)
         for window in (self.root, self.labels.window, self.settings, self.party_window):
             if window and window.winfo_exists():
                 x, y = window.winfo_rootx(), window.winfo_rooty()

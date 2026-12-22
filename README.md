@@ -37,7 +37,9 @@ is installed until you click it. **Settings** has **Check for updates**. An upda
   Clicks go through them to the game. **Settings** can turn them off.
 - With the game's see-through map open over the middle of the screen, every picked Remnant gets a gold ring on it with
   the names of its carried runes, so you can plan your path. The marks move with the map, and clicks go through them.
-  They hide while the map isn't found. **Settings** can turn them off.
+  They hide while the map isn't found. **Hide marks** hides them until you click **Show marks**, and remembers new picks
+  meanwhile. **Settings** lets you choose a key for that, which works while the game is in front, and can turn the marks
+  off altogether.
 - **✕** on a line removes it. **New expedition** clears the list and the table but keeps the names.
 - Clicking **Traverse** on the atlas does the same as **New expedition**, so every new map starts with an empty list.
   The bottom line of the window says so for a few seconds. This needs the game in English.
@@ -70,7 +72,8 @@ The trackers meet at a small relay on Cloudflare. `relay/README.md` tells how to
   users to fetch prices through a server of their own, so set one up before sharing this widely.
 - A mark goes on the Remnant icon nearest to you when you pick. If the map wasn't open shortly before, there is no
   mark. The tracker learns the map from its lines while you walk, so right after you enter an area it takes a few steps.
-- It only takes screenshots and notices left clicks. It never sends input to the game or reads its memory.
+- It only takes screenshots and notices left clicks and the key you chose. It never sends input to the game or reads
+  its memory.
 - The gold outline around the combination under the mouse can hide its spikes. The carried slot is the same for every
   combination of a Remnant, so it is then taken from the other rows.
 - Some combinations have fewer runes than that slot and carry nothing; those say "No rune carried".
