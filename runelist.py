@@ -1,0 +1,16 @@
+"""Every rune, in the order the need/have table shows them."""
+
+FIRST = ["Opulent", "Power", "Death", "Bond", "Oath", "Time", "Rebirth"]
+OTHER_PURPLE = ["Earth", "Life", "Sky", "Soul", "Ward"]
+REST = ["Adaptive", "Arcane", "Bloodletting", "Celestial", "Cold", "Cyclonic", "Electrocuting", "Fire",
+        "Lightning", "Momentum", "Moon", "Prismatic", "Protective", "Rage", "Stone", "Tempest", "Tidal",
+        "Toxic", "Vision", "Volcanic", "Wisdom"]
+GROUPS = [FIRST, OTHER_PURPLE, REST]
+PURPLE = {"Power", "Death", "Bond", "Oath", "Time", *OTHER_PURPLE}
+
+_LISTED = {name.casefold(): name for group in GROUPS for name in group}
+
+
+def listed(name):
+    """The list's spelling of a rune name: "bond" and "Bond Rune" are both "Bond"."""
+    return _LISTED.get(name.strip().casefold().removesuffix(" rune"), name.strip())
