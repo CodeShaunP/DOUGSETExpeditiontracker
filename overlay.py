@@ -1,6 +1,7 @@
 """PoE2 rune overlay: python overlay.py [--image screenshot.png]"""
 import argparse
 import base64
+import os
 import sys
 import threading
 import time
@@ -13,10 +14,12 @@ import cv2
 import numpy as np
 
 from labels import Labels, currency_picture
+from pictures import read_picture
 from prices import Prices
 from runelist import PURPLE
 from tracker import Tracker, closest
 from traverse import around, on_button
+from updates import INSTALLED, VERSION, Updates
 
 GAME_TITLE = "Path of Exile 2"
 SCAN_SECONDS = 0.2
@@ -96,6 +99,7 @@ class Overlay:
     def __init__(self, tracker, game=None):
         self.tracker, self.game = tracker, game
         self.prices = Prices(tracker.folder)
+        self.updates = Updates(tracker.folder)
         self.settings = self._shown = None
         self.area = None
         self.frame = None           # the last screenshot of the game, from the scan loop
@@ -123,6 +127,9 @@ class Overlay:
             w.bind("<B1-Motion>", self._drag)
         self.toggle = self._button(head, "Hide table", self._toggle_table)
         self.toggle.pack(side="right", padx=6)
+        self.news = tk.Frame(frame, bg=BG)      # only there while a new version is ready
+        self.news.pack(fill="x")
+        self.news_shown = None
         middle = tk.Frame(frame, bg=BG)
         middle.pack(fill="both", padx=8, pady=6)
         self.body = tk.Frame(middle, bg=BG)
@@ -142,6 +149,8 @@ class Overlay:
             threading.Thread(target=self._scan_loop, daemon=True).start()
         threading.Thread(target=self._loot_loop, daemon=True).start()
         threading.Thread(target=self._price_loop, daemon=True).start()
+        if INSTALLED:
+            threading.Thread(target=self.updates.loop, daemon=True).start()
         self._tick()
 
     @staticmethod
@@ -234,6 +243,27 @@ class Overlay:
                        command=lambda: self.prices.set("on_screen", on_screen.get())
                        ).pack(anchor="w", pady=(8, 0))
 
+        tk.Label(window, text=f"Version {VERSION}", bg=BG, fg=FG, font=("Segoe UI", 10)
+                 ).pack(anchor="w", pady=(12, 0))
+        news = tk.Label(window, bg=BG, fg=DIM, font=("Segoe UI", 9), justify="left", wraplength=280)
+        news.pack(anchor="w")
+        if INSTALLED:
+            button = tk.Button(window, bg=PANEL, fg=FG, activebackground=LINE, activeforeground=FG, relief="flat",
+                               font=("Segoe UI", 10), padx=8,
+                               command=lambda: self._update() if self.updates.ready else self._check_updates())
+            button.pack(anchor="w", pady=(4, 0))
+        else:
+            news.config(text="Started with run.bat, so update it with git.")
+
+        def show_news():
+            if INSTALLED:
+                news.config(text=self.updates.text)
+                button.config(text="Update now" if self.updates.ready else "Check for updates",
+                              state="disabled" if self.updates.busy else "normal")
+                news.after(200, show_news)
+
+        show_news()
+
         def show_age():
             updated = self.prices.updated()
             when.config(text=self.prices.error or (
@@ -244,11 +274,40 @@ class Overlay:
         league.bind("<<ComboboxSelected>>", choose)
         show_age()
 
+    def _check_updates(self):
+        threading.Thread(target=self.updates.check, daemon=True).start()
+
+    def _update(self):
+        threading.Thread(target=self.updates.install, daemon=True).start()
+
+    def _show_news(self):
+        """The line that offers a new version. Nothing is installed until it is clicked."""
+        ready, busy = self.updates.ready, self.updates.busy
+        news = ready and (self.updates.text, busy)
+        if news == self.news_shown:
+            return
+        self.news_shown = news
+        for w in self.news.winfo_children():
+            w.destroy()
+        if not news:
+            self.news.config(height=1)      # an emptied frame keeps its old height otherwise
+            return
+        tk.Label(self.news, text=news[0], bg=BG, fg=GOLD, font=("Segoe UI", 10, "bold")
+                 ).pack(side="left", padx=8, pady=(6, 0))
+        if not busy:
+            button = self._button(self.news, "Update now", self._update)
+            button.config(font=("Segoe UI", 10, "underline"))
+            button.pack(side="left", pady=(6, 0))
+
     def _leagues(self):
         leagues, chosen = self.prices.leagues, self.prices.league
         return leagues if chosen in leagues else [chosen, *leagues]
 
     def _tick(self):
+        if self.updates.closing:
+            self.root.destroy()
+            return
+        self._show_news()
         if self.game:
             at, area = self.game.clicked(), self.area
             if at and area:
@@ -334,7 +393,7 @@ class Overlay:
                 tk.Label(names, text="No rune carried", bg=BG, fg=DIM, font=("Segoe UI", 10)).pack(anchor="w")
             loot = tk.Frame(info, bg=BG)
             loot.pack(anchor="w")
-            self._picture(loot, cv2.imread(str(t.folder / choice["reward"])), 20).pack(side="left")
+            self._picture(loot, read_picture(t.folder / choice["reward"]), 20).pack(side="left")
             price = self.prices.price(choice["loot"]) if "loot" in choice else "…"
             tk.Label(loot, text=price, bg=BG, fg=GOLD if price[:1].isdigit() or price[:1] == "<" else DIM,
                      font=("Segoe UI", 10, "bold")).pack(side="left", padx=(8, 0))
@@ -409,13 +468,24 @@ class Overlay:
             self.tracker.rename(rune, name)
 
 
+def data_folder():
+    """Where the list, names and settings are kept. An update replaces the program's own folder."""
+    if INSTALLED:
+        return Path(os.environ["LOCALAPPDATA"]) / "Expedition Tracker"
+    return Path(__file__).parent / "data"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", help="try a saved screenshot instead of the game; picks its first row")
-    parser.add_argument("--data", default=str(Path(__file__).parent / "data"), help="where runes are saved")
+    parser.add_argument("--data", default=data_folder(), help="where runes are saved")
     args = parser.parse_args()
+    if INSTALLED:           # it has no console to print to
+        folder = Path(args.data)
+        folder.mkdir(parents=True, exist_ok=True)
+        sys.stdout = sys.stderr = open(folder / "log.txt", "w", encoding="utf-8", buffering=1)
     if args.image:
-        frame = cv2.imread(args.image)
+        frame = read_picture(args.image)
         if frame is None:
             sys.exit(f"Can't read {args.image}")
         tracker = Tracker(args.data)

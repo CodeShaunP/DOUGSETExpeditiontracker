@@ -4,12 +4,14 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from pictures import read_picture
+
 WIDTH, HEIGHT = 200, 58     # the button, in pixels of a 1440 high game
 LARGEST = 1.4               # the button may be this much larger or smaller than that
 SCORE = 0.8                 # the real button scores 0.9 and up, other words below 0.6
 COARSE = 0.55               # enough at half size to look closer
 
-_WORD = cv2.imread(str(Path(__file__).parent / "assets" / "traverse.png"), cv2.IMREAD_GRAYSCALE)
+_WORD = read_picture(Path(__file__).parent / "assets" / "traverse.png", cv2.IMREAD_GRAYSCALE)
 _HALF = cv2.resize(_WORD, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)
 _SIZES = [1.03 ** k for k in range(-11, 12)]
 

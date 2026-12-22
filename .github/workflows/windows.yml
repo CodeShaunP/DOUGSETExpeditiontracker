@@ -1,0 +1,77 @@
+name: Windows app
+
+# Every pull request builds, installs and tries the program. On main, a new number in VERSION
+# is also released, and installed copies then offer it as an update.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+
+jobs:
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt pytest
+      - run: python -m pytest tests
+
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt pyinstaller==6.22.3
+      - run: pyinstaller --noconfirm packaging/tracker.spec
+      - name: Make the installer
+        shell: bash
+        run: |
+          MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp "/DVersion=$(tr -d '\r' < VERSION)" packaging/installer.iss
+          ls -l dist
+      - run: pyinstaller --noconfirm --paths . --add-data "VERSION;." --distpath probe packaging/update_probe.py
+      - name: Install it, use it and update it
+        env:
+          PYTHONUTF8: "1"
+        run: python packaging/check_installed.py dist/ExpeditionTrackerSetup.exe probe/update_probe/update_probe.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ExpeditionTrackerSetup
+          path: dist/ExpeditionTrackerSetup.exe
+
+  release:
+    needs: [test, build]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: ExpeditionTrackerSetup
+      - name: Release a new version
+        run: |
+          version="v$(cat VERSION)"
+          if gh release view "$version" >/dev/null 2>&1; then
+            echo "$version is already released"
+          else
+            gh release create "$version" ExpeditionTrackerSetup.exe --target "$GITHUB_SHA" \
+              --title "Expedition Tracker $version" --notes-file .github/release-notes.md --generate-notes
+          fi
