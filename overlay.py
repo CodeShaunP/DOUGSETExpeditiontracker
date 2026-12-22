@@ -12,7 +12,7 @@ from tkinter import simpledialog, ttk
 import cv2
 import numpy as np
 
-from labels import Labels
+from labels import Labels, currency_picture
 from prices import Prices
 from runelist import PURPLE
 from tracker import Tracker, closest
@@ -124,9 +124,11 @@ class Overlay:
         self.body.pack(side="left", anchor="n")
         self.table = tk.Frame(middle, bg=BG)
         self.table.pack(side="right", anchor="n", padx=(16, 0))
+        self.total = tk.Frame(frame, bg=PANEL)
+        self.total.pack(fill="x")
         self.status = tk.Label(frame, bg=BG, fg=DIM, font=("Segoe UI", 9), anchor="w",
                                justify="left", wraplength=300)
-        self.status.pack(fill="x", padx=8, pady=(0, 6))
+        self.status.pack(fill="x", padx=8, pady=6)
         root.update_idletasks()
         if game:
             game.keep_focus(root)
@@ -305,7 +307,33 @@ class Overlay:
                      font=("Segoe UI", 10, "bold")).pack(side="left", padx=(8, 0))
             info.pack(side="left", padx=6)
 
+        self._draw_total()
         self._draw_table()
+
+    def _draw_total(self):
+        """What all the loot in the list is worth together."""
+        for w in self.total.winfo_children():
+            w.destroy()
+
+        def show(text, color=FG, **more):
+            tk.Label(self.total, text=text, bg=PANEL, fg=color, font=("Segoe UI", 11, "bold"), **more
+                     ).pack(side="left", padx=(8, 0), pady=5)
+
+        show("Map total", GOLD)
+        if not self.prices.updated():
+            show("no prices yet", DIM)
+            return
+        divine, exalted, missing = self.prices.total(c["loot"] for c in self.tracker.choices if "loot" in c)
+        for amount, unit in ((divine, "div"), (exalted, "ex")):
+            picture = currency_picture(self.root, self.prices.icon(unit), 24, PANEL)
+            self.pictures.append(picture)
+            if picture:
+                show(f" {amount}", image=picture, compound="left")
+            else:
+                show(f"{amount} {unit}")
+        if missing:
+            tk.Label(self.total, text=f"+ {missing} without a price", bg=PANEL, fg=DIM, font=("Segoe UI", 9)
+                     ).pack(side="left", padx=8)
 
     def _draw_table(self):
         """Runes still needed on the left, runes carried in this expedition on the right."""

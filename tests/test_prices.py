@@ -199,3 +199,18 @@ def test_every_open_row_is_read_once(tmp_path, monkeypatch):
     assert [r.loot for r in t.rows] == ["loot 1", "loot 2"] and [r.read for r in t.rows] == [False, True]
     t.scan(np.zeros_like(REF), 3)
     assert t.rows == []
+
+
+def test_map_total(tmp_path, site):
+    p = Prices(tmp_path)
+    p.refresh(1000)
+    assert p.total([]) == (0, "0", 0)
+    assert p.total(["2x Divine Orb"]) == (2, "0", 0)
+    # .114 + .00699 of a divine orb is 36.6 exalted orbs
+    assert p.total(["1x Medved's Saga", "3x Regal Orb", "Unique Sword", "1x Unpriced"]) == (0, "36.6", 2)
+    assert p.total(["1x Hinekora's Lock", "1x Medved's Saga"]) == (536, "95", 0)
+    assert p.total(["9x Medved's Saga"]) == (1, "7.9", 0)          # small loot adds up to divine orbs
+    site.core = STANDARD
+    p.choose("Standard")
+    p.refresh(1001)
+    assert p.total(["30x Divine Orb"]) == (1, "10", 0)

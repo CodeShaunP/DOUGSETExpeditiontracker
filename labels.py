@@ -14,6 +14,22 @@ HEIGHT = 38                  # of a strip; both in normalised pixels, like the d
 AWAY = "+-20000+-20000"
 
 
+def currency_picture(master, file, size, back):
+    """The picture in `file` on the color `back`, or None if there isn't one."""
+    try:
+        image = cv2.imdecode(np.fromfile(file, np.uint8), cv2.IMREAD_UNCHANGED)
+    except (OSError, cv2.error):
+        return None
+    if image is None or image.ndim != 3:
+        return None
+    image = cv2.resize(image, (size, size), interpolation=cv2.INTER_AREA)
+    if image.shape[2] == 4:         # the edges would show without the color behind them
+        behind = np.array([int(back[i:i + 2], 16) for i in (5, 3, 1)])
+        part = image[:, :, 3:] / 255
+        image = (image[:, :, :3] * part + behind * (1 - part)).astype(np.uint8)
+    return tk.PhotoImage(master=master, data=cv2.imencode(".png", image)[1].tobytes())
+
+
 class Labels:
     def __init__(self, root, icon):
         """`icon` gives the picture file for "div" or "ex"."""
@@ -46,7 +62,8 @@ class Labels:
         width = 0
         for _, y, worth in prices:
             middle = round((y - top) / scale) + size // 2
-            picture = self._picture(worth.unit, inner)
+            picture = currency_picture(self.window, self.icon(worth.unit), inner, STRIP)
+            self.pictures.append(picture)
             text = worth.text if picture else f"{worth.text} {worth.unit}"
             if worth.count > 1:
                 text += f" ({worth.each} each)"
@@ -61,19 +78,3 @@ class Labels:
         self.canvas.config(width=width, height=height)
         x = min(round((prices[0][0] + ROW_RIGHT + GAP) / scale), area["width"] - width)
         self.window.geometry(f"{width}x{height}+{area['left'] + x}+{area['top'] + round(top / scale) - size // 2}")
-
-    def _picture(self, unit, size):
-        try:
-            image = cv2.imdecode(np.fromfile(self.icon(unit), np.uint8), cv2.IMREAD_UNCHANGED)
-        except (OSError, cv2.error):
-            return None
-        if image is None or image.ndim != 3:
-            return None
-        image = cv2.resize(image, (size, size), interpolation=cv2.INTER_AREA)
-        if image.shape[2] == 4:         # put it on the strip's color; the edges would show otherwise
-            back = np.array([int(STRIP[i:i + 2], 16) for i in (5, 3, 1)])
-            part = image[:, :, 3:] / 255
-            image = (image[:, :, :3] * part + back * (1 - part)).astype(np.uint8)
-        photo = tk.PhotoImage(master=self.window, data=cv2.imencode(".png", image)[1].tobytes())
-        self.pictures.append(photo)
-        return photo

@@ -33,6 +33,8 @@ class Worth:
     total: float
     count: int
     unit: str       # "div" or "ex"
+    divine: float   # the total in each currency
+    exalted: float
 
     @property
     def text(self):
@@ -212,10 +214,20 @@ class Prices:
         if item is None or not count:
             return None
         value, rates = count * where[item]["items"][item], where[item]["rates"]
-        for currency, unit in (("divine", "div"), ("exalted", "ex")):
-            if currency in rates and (value * rates[currency] >= 1 or unit == "ex"):
-                return Worth(value * rates[currency], count, unit)
-        return None
+        if "divine" not in rates or "exalted" not in rates:
+            return None
+        divine, exalted = value * rates["divine"], value * rates["exalted"]
+        total, unit = (divine, "div") if divine >= 1 else (exalted, "ex")
+        return Worth(total, count, unit, divine, exalted)
+
+    def total(self, texts):
+        """All this loot together: (whole divine orbs, the rest in exalted orbs, loot without a price)."""
+        worths = [self.worth(text) for text in texts]
+        priced = [w for w in worths if w]
+        divine = sum(w.divine for w in priced)
+        whole = int(divine + 1e-9)
+        rest = max(0, divine - whole) / divine * sum(w.exalted for w in priced) if divine else 0
+        return whole, _short(rest) if rest >= .005 else "0", len(worths) - len(priced)
 
     def price(self, text):
         """What to show beside loot in the list."""
