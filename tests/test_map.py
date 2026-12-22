@@ -266,6 +266,73 @@ def test_watching_the_screen(window, monkeypatch):
     assert not look()
 
 
+def press(window, *keys):
+    window.game.keys = set(keys)
+    window._tick()
+    window._tick()
+    window.game.keys = set()
+    window._tick()
+
+
+def test_button_and_key_hide_and_show_the_marks(window):
+    window.tracker.choices = [{"id": "a", "carried": ["=Bond"], "reward": None}]
+    window.map.places = {"a": (600, 400)}
+    window._tick()
+    assert window.marks.marks and window.marks_button["text"] == "Hide marks"
+    window._toggle_marks()
+    window._tick()
+    assert not window.marks.marks and window.marks_button["text"] == "Show marks"
+    assert window.map.wanted()              # the map is still followed, so new picks get a place
+    window.shortcut.keys = [overlay.CTRL, ord("K")]
+    press(window, ord("K"))
+    assert not window.marks.marks
+    press(window, overlay.CTRL, ord("K"))
+    assert window.marks.marks
+    window.game.where = None                # another program is in front
+    press(window, overlay.CTRL, ord("K"))
+    assert window._marks_shown()
+
+
+def test_choosing_a_key(window):
+    game, shortcut = window.game, window.shortcut
+
+    def children(w):
+        return [w, *(x for c in w.winfo_children() for x in children(c))]
+
+    def chosen(*keys):
+        game.keys = {0x0D}                  # was down before
+        button.event_generate("<Button-1>")
+        window.root.update()
+        assert button["text"].startswith("Press a key")
+        game.keys = set(keys)
+        for _ in range(100):
+            window.root.update()
+            window._tick()
+            if shortcut.before is None:
+                break
+            window.root.after(5)
+        return button["text"]
+
+    window._open_settings()
+    window.root.update()
+    button = next(w for w in children(window.settings) if w.winfo_class() == "Label" and w["text"] == "None")
+    assert chosen(overlay.SHIFT, ord("K")) == "Shift + K"
+    assert window.prices.settings["marks_key"] == [overlay.SHIFT, ord("K")]
+    assert window._marks_shown()            # choosing it is not using it
+    assert chosen(overlay.ESCAPE) == "Shift + K"
+    assert overlay.Prices(window.tracker.folder).settings["marks_key"] == [overlay.SHIFT, ord("K")]
+    button.event_generate("<Button-1>")
+    window.settings.destroy()               # closed while waiting for a key
+    assert shortcut.before is None
+
+
+@pytest.mark.skipif(overlay.sys.platform != "win32", reason="asks Windows")
+def test_names_of_keys():
+    game = overlay.Game()
+    assert [game.key_name(k) for k in (0x77, ord("K"), 5, 0x2D)] == ["F8", "K", "Mouse 4", "Insert"]
+    assert game.is_down(0x77) is False
+
+
 def test_same_size_at_any_resolution():
     for width, height in ((1280, 720), (1920, 1080), (3840, 1600), (2560, 1440)):
         left, top, right, bottom = view(width, height)

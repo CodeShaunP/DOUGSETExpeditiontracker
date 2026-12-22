@@ -68,6 +68,7 @@ def test_never_in_the_combinations_panel():
 class FakeGame:
     def __init__(self, area):
         self.at, self.where = None, area
+        self.keys = set()           # held down
 
     def area(self):
         return self.where
@@ -78,6 +79,12 @@ class FakeGame:
 
     def keep_focus(self, *_, **__):
         pass
+
+    def is_down(self, key):
+        return key in self.keys
+
+    def key_name(self, key):
+        return chr(key)
 
 
 @pytest.fixture
