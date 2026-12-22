@@ -1,0 +1,234 @@
+"""PoE2 rune overlay: python overlay.py [--image screenshot.png]"""
+import argparse
+import base64
+import sys
+import threading
+import time
+import tkinter as tk
+import traceback
+from pathlib import Path
+from tkinter import simpledialog
+
+import cv2
+import numpy as np
+
+from tracker import Tracker
+
+GAME_TITLE = "Path of Exile 2"
+SCAN_SECONDS = 0.2
+BG, PANEL, FG, DIM, GOLD = "#17130f", "#241d16", "#e8dcc4", "#95876f", "#d9a441"
+
+
+class Game:
+    """The game window, read through ordinary Windows calls. Never sends it input."""
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes
+        self.c, self.w = ctypes, wintypes
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except (AttributeError, OSError):
+            ctypes.windll.user32.SetProcessDPIAware()
+        self.u = ctypes.WinDLL("user32")
+        self.u.GetForegroundWindow.restype = wintypes.HWND
+        self.u.WindowFromPoint.argtypes = [wintypes.POINT]
+        self.u.WindowFromPoint.restype = wintypes.HWND
+        self.u.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+        self.u.GetAncestor.restype = wintypes.HWND
+        self.u.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        self.u.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        self.u.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+        self.u.GetAsyncKeyState.restype = ctypes.c_short
+        self.down = False
+
+    def _is_game(self, hwnd):
+        text = self.c.create_unicode_buffer(256)
+        self.u.GetWindowTextW(hwnd, text, 256)
+        return text.value.strip() == GAME_TITLE
+
+    def area(self):
+        """Screen rectangle of the game while it is in front, else None."""
+        hwnd = self.u.GetForegroundWindow()
+        if not hwnd or not self._is_game(hwnd):
+            return None
+        rect, origin = self.w.RECT(), self.w.POINT(0, 0)
+        self.u.GetClientRect(hwnd, self.c.byref(rect))
+        self.u.ClientToScreen(hwnd, self.c.byref(origin))
+        if rect.right < 300 or rect.bottom < 300:
+            return None
+        return {"left": origin.x, "top": origin.y, "width": rect.right, "height": rect.bottom}
+
+    def clicked(self):
+        """Screen position of a new left click on the game, else None."""
+        state = self.u.GetAsyncKeyState(0x01)
+        down = bool(state & 0x8000)
+        # The low bit catches a click shorter than the time between two calls.
+        new, self.down = bool(state & 1) or (down and not self.down), down
+        if not new:
+            return None
+        p = self.w.POINT()
+        self.u.GetCursorPos(self.c.byref(p))
+        hwnd = self.u.WindowFromPoint(p)
+        if not hwnd or not self._is_game(self.u.GetAncestor(hwnd, 2)):
+            return None        # on the overlay or another window
+        return p.x, p.y
+
+    def keep_focus(self, tk_window):
+        """Clicking the overlay should not take focus from the game."""
+        hwnd = self.u.GetAncestor(self.w.HWND(tk_window.winfo_id()), 2)
+        get, put = self.u.GetWindowLongPtrW, self.u.SetWindowLongPtrW
+        get.argtypes, get.restype = [self.w.HWND, self.c.c_int], self.c.c_ssize_t
+        put.argtypes, put.restype = [self.w.HWND, self.c.c_int, self.c.c_ssize_t], self.c.c_ssize_t
+        put(hwnd, -20, get(hwnd, -20) | 0x08000000 | 0x80)     # NOACTIVATE, TOOLWINDOW
+
+
+class Overlay:
+    def __init__(self, tracker, game=None):
+        self.tracker, self.game = tracker, game
+        self.area = None
+        self.error = None
+        self.root = root = tk.Tk()
+        root.title("Carried runes")
+        root.overrideredirect(True)
+        root.attributes("-topmost", True)
+        root.attributes("-alpha", 0.92)
+        root.configure(bg=GOLD)
+        root.geometry("+40+120")
+        frame = tk.Frame(root, bg=BG)
+        frame.pack(padx=1, pady=1)
+        head = tk.Frame(frame, bg=PANEL)
+        head.pack(fill="x")
+        title = tk.Label(head, text="Carried runes", bg=PANEL, fg=GOLD, font=("Segoe UI", 11, "bold"))
+        title.pack(side="left", padx=8, pady=5)
+        self._button(head, "✕", root.destroy).pack(side="right", padx=6)
+        self._button(head, "New expedition", tracker.reset).pack(side="right", padx=6)
+        for w in (head, title):
+            w.bind("<Button-1>", self._grab)
+            w.bind("<B1-Motion>", self._drag)
+        self.body = tk.Frame(frame, bg=BG)
+        self.body.pack(fill="both", padx=8, pady=6)
+        self.status = tk.Label(frame, bg=BG, fg=DIM, font=("Segoe UI", 9), anchor="w",
+                               justify="left", wraplength=300)
+        self.status.pack(fill="x", padx=8, pady=(0, 6))
+        root.update_idletasks()
+        if game:
+            game.keep_focus(root)
+            threading.Thread(target=self._scan_loop, daemon=True).start()
+        self._tick()
+
+    @staticmethod
+    def _button(parent, text, command):
+        b = tk.Label(parent, text=text, bg=parent["bg"], fg=DIM, font=("Segoe UI", 9), cursor="hand2")
+        b.bind("<Button-1>", lambda e: command())
+        b.bind("<Enter>", lambda e: b.config(fg=FG))
+        b.bind("<Leave>", lambda e: b.config(fg=DIM))
+        return b
+
+    def _grab(self, e):
+        self.grip = e.x_root - self.root.winfo_x(), e.y_root - self.root.winfo_y()
+
+    def _drag(self, e):
+        self.root.geometry(f"+{e.x_root - self.grip[0]}+{e.y_root - self.grip[1]}")
+
+    def _scan_loop(self):
+        import mss
+        with mss.MSS() if hasattr(mss, "MSS") else mss.mss() as screen:
+            while True:
+                start = time.monotonic()
+                try:
+                    area = self.game.area()
+                    if area:
+                        shot = np.asarray(screen.grab(area))[:, :, :3]
+                        self.tracker.scan(np.ascontiguousarray(shot))
+                    self.area, self.error = area, None
+                except Exception as e:      # keep scanning, but show it
+                    traceback.print_exc()
+                    self.error = f"Scan failed: {e}"
+                time.sleep(max(0.05, SCAN_SECONDS - (time.monotonic() - start)))
+
+    def _tick(self):
+        if self.game:
+            at, area = self.game.clicked(), self.area
+            if at and area:
+                self.tracker.click(at[0] - area["left"], at[1] - area["top"])
+        if self.tracker.changed:
+            self.tracker.changed = False
+            self._draw()
+        text = self.error or ("Test image" if not self.game else
+                              "Waiting for Path of Exile 2 to be in front" if not self.area else
+                              f"Reading {len(self.tracker.rows)} combination(s): click one" if self.tracker.rows
+                              else "Open a Remnant's Runeshape Combinations")
+        if self.status["text"] != text:
+            self.status.config(text=text)
+        self.root.after(15, self._tick)
+
+    def _draw(self):
+        for w in self.body.winfo_children():
+            w.destroy()
+        t = self.tracker
+        self.pictures = []       # tk drops images nobody references
+        if not t.choices:
+            tk.Label(self.body, text="No runes carried yet", bg=BG, fg=FG, font=("Segoe UI", 10)).pack(anchor="w")
+        for n, choice in enumerate(t.choices):
+            line = tk.Frame(self.body, bg=BG)
+            line.pack(fill="x", pady=3)
+            tk.Label(line, text=n + 1, bg=BG, fg=DIM, width=2, font=("Segoe UI", 9)).pack(side="left")
+            self._button(line, "✕", lambda n=n: t.remove(n)).pack(side="right", padx=(8, 0))
+            info = tk.Frame(line, bg=BG)
+            for rune in choice["carried"]:
+                self._picture(line, t.runes.get(rune), 42).pack(side="left", padx=3)
+                name = self._button(info, t.names.get(rune) or "Name this rune", lambda r=rune: self._rename(r))
+                name.config(font=("Segoe UI", 10, "bold"))
+                if t.names.get(rune):
+                    name.config(fg=FG)
+                    name.bind("<Leave>", lambda e: e.widget.config(fg=FG))
+                name.pack(anchor="w")
+            if not choice["carried"]:
+                tk.Label(info, text="No rune carried", bg=BG, fg=DIM, font=("Segoe UI", 10)).pack(anchor="w")
+            self._picture(info, cv2.imread(str(t.folder / choice["reward"])), 20).pack(anchor="w")
+            info.pack(side="left", padx=6)
+
+    def _picture(self, parent, image, height):
+        if image is None:
+            return tk.Label(parent, text="?", bg=BG, fg=DIM)
+        width = max(1, round(image.shape[1] * height / image.shape[0]))
+        image = cv2.resize(image, (width, height), interpolation=cv2.INTER_AREA)
+        photo = tk.PhotoImage(master=self.root, data=base64.b64encode(cv2.imencode(".png", image)[1].tobytes()))
+        self.pictures.append(photo)
+        return tk.Label(parent, image=photo, bg=BG, bd=0)
+
+    def _rename(self, rune):
+        name = simpledialog.askstring("Rune name", "Name for this rune:", parent=self.root,
+                                      initialvalue=self.tracker.names.get(rune, ""))
+        if name is not None:
+            self.tracker.rename(rune, name)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--image", help="try a saved screenshot instead of the game; picks its first row")
+    parser.add_argument("--data", default=str(Path(__file__).parent / "data"), help="where runes are saved")
+    args = parser.parse_args()
+    if args.image:
+        frame = cv2.imread(args.image)
+        if frame is None:
+            sys.exit(f"Can't read {args.image}")
+        tracker = Tracker(args.data)
+        rows = tracker.detector.search(frame)
+        print(f"{len(rows)} row(s) found")
+        for r in rows:
+            print(f"  {len(r.tiles)} runes, carried: slot {[i + 1 for i, t in enumerate(r.tiles) if t.carried]}")
+        if rows:
+            tracker.scan(frame)
+            tracker.click((rows[0].x + 5) / tracker.detector.scale, (rows[0].y + 5) / tracker.detector.scale)
+        Overlay(tracker).root.mainloop()
+    elif sys.platform != "win32":
+        sys.exit("The live overlay needs Windows. Use --image to try a screenshot.")
+    else:
+        game = Game()       # sets DPI awareness, so before any window exists
+        Overlay(Tracker(args.data), game).root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

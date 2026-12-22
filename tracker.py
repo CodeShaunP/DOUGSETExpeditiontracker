@@ -1,0 +1,114 @@
+"""Turns clicks on panel rows into the list of runes carried forward."""
+import json
+import threading
+import time
+from pathlib import Path
+
+import cv2
+
+from detector import SAME_RUNE, Detector, same_row, similarity
+
+REOPEN_SECONDS = 60    # reopening the same Remnant within this time changes the choice
+CLOSED_SECONDS = 1.0
+
+
+class Tracker:
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.images = self.folder / "runes"
+        self.images.mkdir(parents=True, exist_ok=True)
+        self.detector = Detector()
+        self.lock = threading.RLock()
+        self.rows = []
+        self.changed = True
+        self._panel = 0              # counts panel openings
+        self._last_seen = 0.0
+        self._last_click = None      # (panel number, rows, time)
+        self.names, self.choices = {}, []
+        state = self.folder / "state.json"
+        if state.exists():
+            try:
+                data = json.loads(state.read_text("utf-8"))
+                self.names, self.choices = data["names"], data["choices"]
+            except (ValueError, KeyError):
+                state.replace(state.with_suffix(".broken.json"))
+        self.runes = {p.stem: cv2.imread(str(p)) for p in self.images.glob("rune*.png")}
+
+    def scan(self, frame, now=None):
+        now = time.monotonic() if now is None else now
+        rows = self.detector.scan(frame, self.rows)
+        with self.lock:
+            if rows:
+                if not self._last_seen or now - self._last_seen > CLOSED_SECONDS:
+                    self._panel += 1
+                self._last_seen = now
+            self.rows = rows
+
+    def click(self, x, y, now=None):
+        """A left click at frame pixel x, y. Returns the choice it made, if any."""
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            nx, ny = x * self.detector.scale, y * self.detector.scale
+            row = next((r for r in self.rows if r.contains(nx, ny)), None)
+            if row is None:
+                return None
+            choice = {"carried": [self._identify(i) for i in row.carried],
+                      "reward": self._save_reward(row.reward)}
+            if self._changes_last(now) and self.choices:
+                self._drop(len(self.choices) - 1)
+            self.choices.append(choice)
+            self._last_click = (self._panel, self.rows, now)
+            self._save()
+            return choice
+
+    def _changes_last(self, now):
+        if not self._last_click:
+            return False
+        panel, rows, when = self._last_click
+        if panel == self._panel:
+            return True
+        return (now - when < REOPEN_SECONDS and len(rows) == len(self.rows)
+                and all(same_row(a, b) for a, b in zip(rows, self.rows)))
+
+    def _identify(self, image):
+        best = max(self.runes, key=lambda k: similarity(self.runes[k], image), default=None)
+        if best and similarity(self.runes[best], image) >= SAME_RUNE:
+            return best
+        rune = f"rune{max((int(k[4:]) for k in self.runes), default=0) + 1:03d}"
+        self.runes[rune] = image
+        cv2.imwrite(str(self.images / f"{rune}.png"), image)
+        return rune
+
+    def _save_reward(self, image):
+        name = f"reward{time.time_ns()}.png"
+        cv2.imwrite(str(self.folder / name), image)
+        return name
+
+    def _drop(self, index):
+        gone = self.choices.pop(index)
+        (self.folder / gone["reward"]).unlink(missing_ok=True)
+
+    def remove(self, index):
+        with self.lock:
+            if index == len(self.choices) - 1:
+                self._last_click = None
+            self._drop(index)
+            self._save()
+
+    def reset(self):
+        with self.lock:
+            while self.choices:
+                self._drop(0)
+            self._last_click = None
+            self._save()
+
+    def rename(self, rune, name):
+        with self.lock:
+            self.names[rune] = name.strip()
+            self._save()
+
+    def _save(self):
+        temp = self.folder / "state.tmp"
+        temp.write_text(json.dumps({"names": self.names, "choices": self.choices}, indent=1), "utf-8")
+        temp.replace(self.folder / "state.json")
+        self.changed = True
