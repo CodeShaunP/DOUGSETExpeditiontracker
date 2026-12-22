@@ -388,7 +388,7 @@ class Overlay:
         clear = self._button(row, "✕", lambda: save([]))
         clear.pack(side="left")
         tk.Label(window, text="It works while the game is in front, and the game gets it too. Choose one that does "
-                              "nothing there and that you don't type in chat, such as F8.",
+                              "nothing there and that you don't type in chat.",
                  bg=BG, fg=DIM, font=("Segoe UI", 9), justify="left", wraplength=280).pack(anchor="w")
 
         def save(keys):
