@@ -19,14 +19,14 @@ def code():
 
 
 class Player:
-    def __init__(self, relay, party, create=False, member=None, ip=None):
+    def __init__(self, relay, party, create=False, member=None, ip=None, **hello):
         self.member = member or secrets.token_hex(16)
         # The relay limits connections per address, so every player here gets one.
         ip = ip or f"10.0.0.{next(addresses)}"
         self.open = connect(f"{relay}/party/{party}", proxy=None, additional_headers={"CF-Connecting-IP": ip})
         self.socket = self.open.__enter__()
         self.n = 0
-        self.say(type="hello", member=self.member, create=create)
+        self.say(type="hello", member=self.member, create=create, **hello)
 
     def say(self, **message):
         self.socket.send(json.dumps(message))
@@ -171,3 +171,25 @@ def test_limits(relay, party):
         for _ in range(21):
             Player(relay, name, ip="10.9.9.9").socket.close()
     assert e.value.response.status_code == 429
+
+
+def test_spots_go_to_trackers_that_know_them(relay, party):
+    name, host = party                      # like version 1.1.3, which doesn't say anything about spots
+    new = Player(relay, name, spots=True)
+    host.pick("a", remnant=ROWS)
+    assert "spot" not in new.do(type="update", pick={"id": "a", "carried": ["Bond"], "spot": "no letters!"})["picks"][0]
+    new.do(type="update", pick={"id": "a", "carried": ["Bond"], "spot": "eJxj+/=="})
+    assert "spot" not in host.pick("b")["picks"][0]
+    # The place stays known when someone changes the pick, or picks in the same remnant.
+    host.do(type="update", pick={"id": "a", "carried": ["Bond"], "loot": "1x Regal Orb"})
+    host.pick("c", ["Moon"], remnant=ROWS)
+    last = new.do(type="remove", id="b")["picks"]
+    assert last == [{"id": "c", "carried": ["Moon"], "spot": "eJxj+/=="}]
+
+
+def test_a_full_party_with_spots_fits_in_one_message(relay, party):
+    name, host = party
+    new = Player(relay, name, spots=True)
+    for i in range(100):
+        answer = new.pick(f"{i:032d}", ["x" * 40] * 2, loot="y" * 100, spot="A" * 1500)
+    assert len(answer["picks"]) == 100 and len(json.dumps(answer)) < 2 ** 18

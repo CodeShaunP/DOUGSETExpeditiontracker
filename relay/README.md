@@ -1,7 +1,8 @@
 # Party relay
 
 A small Cloudflare Worker that keeps the trackers of one party in step. It holds each party's list of picks: names of
-carried runes, loot names, and the runes in the remnant. No screenshots, and no names of people.
+carried runes, loot names, the runes in the remnant, and a tiny outline of the map's walls around it. No screenshots,
+and no names of people.
 
 ## Put it online
 

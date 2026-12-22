@@ -92,7 +92,7 @@ class Prices:
     def __init__(self, folder):
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
-        self.settings = {"league": DEFAULT_LEAGUE, "on_screen": True, **self._load("settings.json")}
+        self.settings = {"league": DEFAULT_LEAGUE, "on_screen": True, "on_map": True, **self._load("settings.json")}
         cache = self._load("prices.json")
         self.leagues = cache.get("leagues") or [DEFAULT_LEAGUE]
         self._cache = cache.get("prices") or {}      # league: {"time", "types": {type: overview}}

@@ -281,3 +281,15 @@ def test_the_program_starts():
     main = Path(party.__file__).with_name("overlay.py")
     done = subprocess.run([sys.executable, main, "--help"], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0 and "--relay" in done.stdout, done.stderr
+
+
+def test_places_on_the_map_reach_everyone(players):
+    host, friend = everyone = together(players, 2)
+    first = host.pick(REF, UPPER)
+    host.t.set_spot(first["id"], "eJxj")
+    until(lambda: [c.get("spot") for c in friend.t.choices] == ["eJxj"])
+    changed = host.t.click(*LOWER, host.clock)      # another choice in the same remnant
+    assert changed["spot"] == "eJxj"
+    friend.pick(REF, UPPER)                 # the friend picks there too, so takes over the place
+    until(lambda: all([c.get("spot") for c in p.t.choices] == ["eJxj"] for p in everyone))
+    assert friend.t.choices[0]["reward"]

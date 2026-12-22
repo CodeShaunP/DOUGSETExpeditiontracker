@@ -1,17 +1,19 @@
 // Shares one party's picks between its trackers. Each party code is one Durable Object.
 //
 // A tracker opens wss://…/party/CODE and says hello:
-//   {type: "hello", member: "<secret id>", create: true or false}
+//   {type: "hello", member: "<secret id>", create: true or false, spots: true}
 // Then it may send these, each with a number `n` that the answer repeats as `ack`:
-//   {type: "pick", pick: {id, carried, loot, remnant}}    adds a pick, or changes it
-//   {type: "update", pick: {id, carried, loot}}           changes a pick only if it is still there
+//   {type: "pick", pick: {id, carried, loot, remnant, spot}}   adds a pick, or changes it
+//   {type: "update", pick: {id, carried, loot, spot}}          changes a pick only if it is still there
 //   {type: "remove", id}
 //   {type: "clear", ids}                                  only from the host, who created the party
 // After every change everyone gets {type: "list", picks, people, host}.
+// A spot is a tiny drawing of the map's walls around the remnant. Trackers up to 1.1.3 don't know spots,
+// so only those that say so in their hello get them.
 import { DurableObject } from "cloudflare:workers";
 
 const CODE = /^\/party\/([2-9A-HJ-NP-Z]{8})$/;
-const MAX_PEOPLE = 8, MAX_SOCKETS = 16, MAX_PICKS = 100, MAX_MESSAGE = 8192;
+const MAX_PEOPLE = 8, MAX_SOCKETS = 16, MAX_PICKS = 100, MAX_MESSAGE = 8192, MAX_SPOT = 1500;
 const MAX_MESSAGES = 200, PER_MS = 10_000;      // from one connection
 const KEEP_MS = 7 * 24 * 3600 * 1000;           // an unused party is forgotten after this
 
@@ -79,7 +81,7 @@ export class Party extends DurableObject {
     await this.ctx.storage.deleteAll();
   }
 
-  hello(socket, { type, member, create }) {
+  hello(socket, { type, member, create, spots }) {
     if (type !== "hello" || typeof member !== "string" || !/^[0-9a-f]{32}$/.test(member))
       return socket.close(CLOSE.bad, "Bad hello");
     if (!this.party && !create) return socket.close(CLOSE.unknown, "No such party");
@@ -97,7 +99,7 @@ export class Party extends DurableObject {
       this.save();
     }
     this.ctx.storage.setAlarm(Date.now() + KEEP_MS);
-    socket.serializeAttachment({ member });
+    socket.serializeAttachment({ member, spots: spots === true });
     this.send();
   }
 
@@ -109,11 +111,11 @@ export class Party extends DurableObject {
       let at = picks.findIndex((p) => p.id === pick.id);
       if (type === "update") {
         if (at < 0) return;
-        picks[at] = { ...pick, remnant: picks[at].remnant };
+        picks[at] = { ...pick, remnant: picks[at].remnant, spot: pick.spot ?? picks[at].spot };
       } else {
         // Someone else may have picked in the same remnant already. Each counts once.
         if (at < 0) at = picks.findIndex((p) => sameRemnant(p.remnant, pick.remnant));
-        if (at >= 0) picks[at] = pick;
+        if (at >= 0) picks[at] = { ...pick, spot: pick.spot ?? picks[at].spot };        // the remnant didn't move
         else if (picks.length < MAX_PICKS) picks.push(pick);
         else return;
       }
@@ -140,10 +142,12 @@ export class Party extends DurableObject {
   // The list for everyone. `ack` goes to the one whose message it answers.
   send(sender, ack) {
     if (!this.party) return;
-    const picks = this.party.picks.map(({ remnant, ...rest }) => rest);
+    const withSpots = this.party.picks.map(({ remnant, ...rest }) => rest);
+    const without = withSpots.map(({ spot, ...rest }) => rest);
     const people = this.people().size;
     for (const socket of this.sockets()) {
-      const host = socket.deserializeAttachment().member === this.party.host;
+      const { member, spots } = socket.deserializeAttachment();
+      const host = member === this.party.host, picks = spots ? withSpots : without;
       try {
         socket.send(JSON.stringify({ type: "list", picks, people, host, ack: socket === sender ? ack : undefined }));
       } catch {}        // it is closing
@@ -167,6 +171,7 @@ function clean(pick) {
   if (!isList(pick.carried, 10, (name) => name === null || isText(name, 40))) return;
   const result = { id: pick.id, carried: pick.carried };
   if (isText(pick.loot, 100)) result.loot = pick.loot;
+  if (isText(pick.spot, MAX_SPOT) && /^[A-Za-z0-9+/]+=*$/.test(pick.spot)) result.spot = pick.spot;
   if (isList(pick.remnant, 12, (row) => isList(row, 10, (name) => isText(name, 40)))) result.remnant = pick.remnant;
   return result;
 }

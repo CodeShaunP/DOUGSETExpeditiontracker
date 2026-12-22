@@ -93,12 +93,28 @@ class Tracker:
             if old is None:
                 self.choices.append(choice)
             else:
+                if self.choices[old].get("spot"):       # it is still the same remnant
+                    choice["spot"] = self.choices[old]["spot"]
                 self._forget(self.choices[old])
                 self.choices[old] = choice
             self._last_click = (self._panel, self.rows, now, choice["id"])
             self._save()
             self.share("pick", choice)
             return choice
+
+    @property
+    def panel_seen(self):
+        """When the panel was last on the screen."""
+        return self._last_seen
+
+    def set_spot(self, id, spot):
+        """Remembers where on the map a choice was made, see gamemap.py."""
+        with self.lock:
+            choice = next((c for c in self.choices if c["id"] == id), None)
+            if choice and not choice.get("spot"):
+                choice["spot"] = spot
+                self._save()
+                self.share("update", choice)
 
     def read_loot(self):
         """Reads the loot names that are still only pictures. Slow, so not done in click()."""
@@ -185,11 +201,15 @@ class Tracker:
             return choices
 
     def show(self, picks):
-        """Shows a party's list: {"id", "carried": rune names, "loot"}. Choices made here keep their pictures."""
+        """Shows a party's list: {"id", "carried": rune names, "loot", "spot"}. Choices made here keep their pictures."""
         with self.lock:
             mine = {c["id"]: c for c in self.choices if c["reward"]}
             choices = [mine.pop(p["id"], None) or {**p, "carried": ["=" + (n or "") for n in p["carried"]],
                                                    "reward": None} for p in picks]
+            for choice, pick in zip(choices, picks):    # someone who picked there before knew the place
+                if pick.get("spot") and not choice.get("spot"):
+                    choice["spot"] = pick["spot"]
+                    self.changed = True
             for choice in mine.values():
                 self._forget(choice)
             if choices != self.choices:
