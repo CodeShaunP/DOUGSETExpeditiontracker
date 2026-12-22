@@ -47,6 +47,8 @@ def checked(picks):
         result.append({"id": pick["id"], "carried": list(names)})
         if isinstance(pick.get("loot"), str):
             result[-1]["loot"] = pick["loot"]
+        if isinstance(pick.get("spot"), str):
+            result[-1]["spot"] = pick["spot"]
     return result
 
 
@@ -146,13 +148,15 @@ class Party:
             self._save()
 
     def _pick(self, choice):
-        """What the others get to see of a choice: names, never pictures. Lengths are the relay's limits."""
+        """What the others get to see of a choice: names, and the walls around it. Lengths are the relay's limits."""
         names = [self.tracker.name(rune) for rune in choice["carried"]]
         pick = {"id": choice["id"], "carried": [n and n[:40] for n in names][:10]}
         if "loot" in choice:
             pick["loot"] = choice["loot"][:100]
         if choice.get("remnant"):
             pick["remnant"] = choice["remnant"]
+        if choice.get("spot"):
+            pick["spot"] = choice["spot"]
         return pick
 
     def run(self):
@@ -187,7 +191,7 @@ class Party:
         secure = ssl.create_default_context(cafile=certifi.where()) if address.startswith("wss") else None
         with connect(address, ssl=secure, open_timeout=10, close_timeout=2, max_size=2 ** 18,
                      user_agent_header="expedition-loot-overlay/1.0") as relay:
-            relay.send(json.dumps({"type": "hello", "member": self.member, "create": self.create}))
+            relay.send(json.dumps({"type": "hello", "member": self.member, "create": self.create, "spots": True}))
             sent = 0
             while turn == self._turn:
                 with self.tracker.lock:

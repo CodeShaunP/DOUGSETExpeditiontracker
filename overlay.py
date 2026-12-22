@@ -14,6 +14,7 @@ import cv2
 import numpy as np
 
 from labels import Labels, currency_picture
+from marks import Marks, MapWatch
 from party import Party, read_code
 from pictures import read_picture
 from prices import Prices
@@ -150,6 +151,9 @@ class Overlay:
             game.keep_focus(root)
             self.labels = Labels(root, self.prices.icon)
             game.keep_focus(self.labels.window, click_through=True)
+            self.marks = Marks(root, lambda window: game.keep_focus(window, click_through=True), GOLD)
+            self.map = MapWatch(tracker, game, lambda: self.prices.settings["on_map"])
+            threading.Thread(target=self.map.loop, daemon=True).start()
             threading.Thread(target=self._scan_loop, daemon=True).start()
         threading.Thread(target=self._loot_loop, daemon=True).start()
         threading.Thread(target=self._price_loop, daemon=True).start()
@@ -247,6 +251,10 @@ class Overlay:
                        activebackground=BG, activeforeground=FG, selectcolor=PANEL, font=("Segoe UI", 10),
                        command=lambda: self.prices.set("on_screen", on_screen.get())
                        ).pack(anchor="w", pady=(8, 0))
+        on_map = tk.BooleanVar(window, self.prices.settings["on_map"])
+        tk.Checkbutton(window, text="Mark picked Remnants on the game's map", variable=on_map, bg=BG, fg=FG,
+                       activebackground=BG, activeforeground=FG, selectcolor=PANEL, font=("Segoe UI", 10),
+                       command=lambda: self.prices.set("on_map", on_map.get())).pack(anchor="w")
 
         tk.Label(window, text=f"Version {VERSION}", bg=BG, fg=FG, font=("Segoe UI", 10)
                  ).pack(anchor="w", pady=(12, 0))
@@ -398,9 +406,13 @@ class Overlay:
             at, area = self.game.clicked(), self.area
             if at and area:
                 x, y = at[0] - area["left"], at[1] - area["top"]
-                if not self.tracker.click(x, y) and self._traverses(x, y, area):
+                choice = self.tracker.click(x, y)
+                if choice:
+                    self.map.picked.append(choice["id"])
+                elif self._traverses(x, y, area):
                     self._new_expedition("New map: s")
             self._show_labels(area)
+            self._show_marks(area)
         if self.tracker.changed:
             self.tracker.changed = False
             self._draw()
@@ -409,7 +421,8 @@ class Overlay:
                               "Waiting for Path of Exile 2 to be in front" if not self.area else
                               f"Reading {len(self.tracker.rows)} combination(s): click one" if self.tracker.rows
                               else "Open a Remnant's Runeshape Combinations")
-        text = "\n".join(filter(None, (text, self.party.status(), self.loot_error, self.prices.error)))
+        text = "\n".join(filter(None, (text, self.party.status(), self.loot_error, self.prices.error,
+                                       self.map.error if self.game else None)))
         if self.status["text"] != text:
             self.status.config(text=text)
         self.root.after(15, self._tick)
@@ -446,6 +459,19 @@ class Overlay:
             self._shown = key
             priced = [(x, y, self.prices.worth(loot)) for x, y, loot in found]
             self.labels.show([p for p in priced if p[2]], area, scale)
+
+    def _show_marks(self, area):
+        """Rings on the game's map where runes were picked, by anyone in the party."""
+        name, words = self.tracker.name, {}
+        for choice in self.tracker.choices:
+            names = [name(rune) or "Unnamed rune" for rune in choice["carried"]]
+            words[choice["id"]] = [(n, GOLD if n == "Opulent" else VIOLET if n in PURPLE else FG) for n in names]
+        covered = self.marks.show(self.map.places, words, area)
+        for window in (self.root, self.labels.window, self.settings, self.party_window):
+            if window and window.winfo_exists():
+                x, y = window.winfo_rootx(), window.winfo_rooty()
+                covered.append((x, y, x + window.winfo_width(), y + window.winfo_height()))
+        self.map.covers = covered
 
     def _draw(self):
         for w in self.body.winfo_children():

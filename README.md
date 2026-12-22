@@ -35,6 +35,9 @@ is installed until you click it. **Settings** has **Check for updates**. An upda
   the rest in exalted orbs. Loot without a price is counted beside it, not added.
 - While the panel is open, the same prices are drawn on the game beside every reward: the whole stack, then one of it.
   Clicks go through them to the game. **Settings** can turn them off.
+- With the game's see-through map open over the middle of the screen, every picked Remnant gets a gold ring on it with
+  the names of its carried runes, so you can plan your path. The marks move with the map, and clicks go through them.
+  They hide while the map isn't found. **Settings** can turn them off.
 - **✕** on a line removes it. **New expedition** clears the list and the table but keeps the names.
 - Clicking **Traverse** on the atlas does the same as **New expedition**, so every new map starts with an empty list.
   The bottom line of the window says so for a few seconds. This needs the game in English.
@@ -52,7 +55,10 @@ Everyone in a party sees the same list, table and map total, and changes show up
 - Anyone can add, change or remove lines. A Remnant counts once, whoever clicks in it: the last choice stays.
 - Only the host, who created the party, starts a new expedition, with **Traverse** or the button.
 - Without a connection your own tracker keeps working, and your changes are sent once it is back.
-- Only names of runes and loot are sent, never pictures. A code stops working when nobody used it for 7 days.
+- Remnants picked by the others are marked on your map too. That needs some of the same walls on both maps: a mark
+  shows up once you have explored around that Remnant, and is left out while its place isn't certain.
+- What is sent are names of runes and loot, and for the marks a tiny outline of the map's walls around the Remnant.
+  Never screenshots or names of people. A code stops working when nobody used it for 7 days.
 
 The trackers meet at a small relay on Cloudflare. `relay/README.md` tells how to put one online; its address goes in
 `RELAY` in `party.py`. Without an address there is no Party button. To try another relay:
@@ -62,6 +68,8 @@ The trackers meet at a small relay on Cloudflare. `relay/README.md` tells how to
 
 - Prices come straight from poe.ninja, at most once an hour, and are kept on disk. poe.ninja asks apps with many
   users to fetch prices through a server of their own, so set one up before sharing this widely.
+- A mark goes on the Remnant icon nearest to you when you pick. If the map wasn't open shortly before, there is no
+  mark. The tracker learns the map from its lines while you walk, so right after you enter an area it takes a few steps.
 - It only takes screenshots and notices left clicks. It never sends input to the game or reads its memory.
 - The gold outline around the combination under the mouse can hide its spikes. The carried slot is the same for every
   combination of a Remnant, so it is then taken from the other rows.
