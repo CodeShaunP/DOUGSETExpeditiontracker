@@ -275,3 +275,16 @@ def test_cutting_a_crop_with_room_above():
     row = cv2.imread(str(Path(__file__).with_name("rebirth.png")))
     known = load_known()
     assert [closest(known, image) for image in cut(row, 5)] == ["Celestial", "Time", "Rage", "Bloodletting", "Rebirth"]
+
+
+def test_every_rune_in_the_screenshots_has_a_name():
+    known = load_known()
+    named = [[closest(known, t.image) for t in r.tiles] for f in (REF, SHORT) for r in Detector().search(f)]
+    assert named == [
+        ["Rage", "Vision", "Bloodletting", "Moon", "Time", "Wisdom"],
+        ["Oath", "Cyclonic", "Momentum", "Moon", "Opulent", "Bloodletting"],
+        ["Earth", "Adaptive", "Moon", "Opulent"],
+        ["Earth", "Cyclonic", "Fire", "Moon"],
+        ["Earth", "Cyclonic", "Cold", "Life"],
+        ["Earth", "Electrocuting", "Cold", "Volcanic"],
+        ["Earth", "Ward", "Stone"]]
