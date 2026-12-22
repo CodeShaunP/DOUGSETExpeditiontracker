@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
-from detector import Detector, similarity
+from detector import SAME_RUNE, Detector, similarity
 from tracker import Tracker
 
 REF = cv2.imread(str(Path(__file__).with_name("reference.png")))
@@ -169,7 +169,7 @@ def test_clicking_short_rows(tmp_path, outline):
 @pytest.mark.parametrize("second", [0, 3, 5])      # 3 is right beside the first
 @pytest.mark.parametrize("outline", [False, True])
 def test_two_carried_runes(tmp_path, second, outline):
-    """No screenshot of this yet: the spiked frame is copied onto a second rune."""
+    """The spiked frame is copied onto a second rune, near and far."""
     img = REF.copy()
     move = 60 * (second - 2)
     for top in (155, 275):
@@ -196,3 +196,20 @@ def test_partly_covered_spikes_keep_both_runes():
     for r in old:
         r.tiles[4].carried = True
     assert slots(d.scan(REF, old)) == [(6, [2, 4]), (6, [2, 4])]
+
+
+@pytest.mark.parametrize("scale,size", [(1, (1440, 2560)), (.75, (1080, 1920)), (1.5, (2160, 3840))])
+def test_two_carried_runes_from_the_game(tmp_path, scale, size):
+    """A real pair of spiked runes, put in place of the first short row."""
+    row = cv2.imread(str(Path(__file__).with_name("two.png")))[:66]
+    panel = SHORT.copy()
+    panel[145:211, 69:69 + row.shape[1]] = row
+    frame = screen(scale, size, panel=panel)
+    t = Tracker(tmp_path)
+    t.detector.search(frame)
+    t.scan(frame, 1)
+    assert slots(t.rows) == [(5, [3, 4])] + [(4, [3])] * 3 + [(3, [])]
+    carried = t.click(100 + 500 * scale, 60 + 180 * scale, 1)["carried"]
+    assert len(set(carried)) == 2
+    for rune, x in zip(carried, (192, 252)):
+        assert similarity(t.runes[rune], row[16:54, x + 6:x + 44]) >= SAME_RUNE
