@@ -7,12 +7,12 @@ import time
 from collections import Counter
 from pathlib import Path
 
-from detector import SAME_RUNE, Detector, same_picture, same_row, similarity
+from detector import PITCH, SAME_RUNE, Detector, same_picture, same_row, similarity
 from pictures import read_picture, save_picture
 from reader import read_line
 from runelist import GROUPS, listed
 
-REOPEN_SECONDS = 60    # reopening the same Remnant within this time changes the choice
+REOPEN_SECONDS = 60    # this soon after a choice, half of a Remnant's rows are enough to know it again
 CLOSED_SECONDS = 1.0
 NAMED = 0.6            # enough for a name: read small or off-center, the right one scores 0.69 and up, others 0.48 at most
 KNOWN = Path(__file__).parent / "assets" / "runes"     # one picture per rune, named after it
@@ -33,6 +33,36 @@ def closest(runes, image, alike=SAME_RUNE):
     return best if best and similarity(runes[best], image) >= alike else None
 
 
+def _row_alike(a, b):
+    """`a` and `b` are the names of a row's runes, "" for one that wasn't recognized."""
+    if len(a) != len(b):
+        return False
+    known = [(m, n) for m, n in zip(a, b) if m and n]
+    return len(known) * 2 > len(a) and all(m == n for m, n in known)
+
+
+def same_remnant(a, b, part=False):
+    """Do two choices belong to the same Remnant, going by its runes? The relay has the same rule.
+
+    A tooltip can hide a rune or a row, so most rows have to be the same, not all. With `part` it is
+    enough that one of them shows at least half of the other's rows and nothing else.
+    """
+    rows, others = a.get("remnant") or [], list(b.get("remnant") or [])
+    if not rows or not others:
+        return False
+    # Two Remnants can offer the same combinations and carry another slot. Hidden spikes say nothing.
+    slots, other_slots = set(a.get("slots") or ()), set(b.get("slots") or ())
+    if not (slots <= other_slots or other_slots <= slots):
+        return False
+    fewest, most, same = min(len(rows), len(others)), max(len(rows), len(others)), 0
+    for row in rows:
+        at = next((i for i, other in enumerate(others) if _row_alike(row, other)), None)
+        if at is not None:
+            del others[at]
+            same += 1
+    return same / most >= .75 or part and same == fewest and same / most >= .5
+
+
 class Tracker:
     def __init__(self, folder):
         self.folder = Path(folder)
@@ -41,10 +71,11 @@ class Tracker:
         self.detector = Detector()
         self.lock = threading.RLock()
         self.rows = []
+        self._full = []              # the most that was seen of the open panel; a tooltip can hide rows later
         self.changed = True
         self._panel = 0              # counts panel openings
         self._last_seen = 0.0
-        self._last_click = None      # (panel number, rows, time, the choice's id)
+        self._last_click = None      # (panel number, time, the choice's id)
         self.share = lambda kind, choice=None, **more: None      # party mode listens here for changes
         self.names, self.choices = {}, []
         state = self.folder / "state.json"
@@ -71,22 +102,34 @@ class Tracker:
             if rows:
                 if not self._last_seen or now - self._last_seen > CLOSED_SECONDS:
                     self._panel += 1
+                    self._full = []
                 self._last_seen = now
+                hidden = len(rows) < len(self._full) and all(any(same_row(r, f) for f in self._full) for r in rows)
+                if not hidden:
+                    self._full = rows
             self.rows = rows
 
-    def click(self, x, y, now=None):
-        """A left click at frame pixel x, y. Returns the choice it made, if any."""
+    def click(self, x, y, now=None, elsewhere=()):
+        """A left click at frame pixel x, y. Returns the choice it made, if any.
+
+        `elsewhere` has the ids of choices that the map shows at another place than the player's.
+        """
         now = time.monotonic() if now is None else now
         with self.lock:
             nx, ny = x * self.detector.scale, y * self.detector.scale
             row = next((r for r in self.rows if r.contains(nx, ny)), None)
             if row is None:
                 return None
-            choice = {"id": self._last_click[3] if self._changes_last(now) else secrets.token_hex(8),
-                      "carried": [self._identify(i) for i in row.carried],
+            left = min(r.x for r in self._full)
+            choice = {"carried": [self._identify(i) for i in row.carried],
                       "reward": self._save_reward(row.reward),
                       # Tells party members' picks in the same remnant apart from picks in another.
-                      "remnant": [[closest(self.known, t.image, NAMED) or "" for t in r.tiles] for r in self.rows]}
+                      "remnant": [[closest(self.known, t.image, NAMED) or "" for t in r.tiles] for r in self._full],
+                      "slots": sorted({round((r.x - left) / PITCH) + i
+                                       for r in self._full for i, t in enumerate(r.tiles) if t.carried})}
+            choice["id"] = self._changes(choice, now, elsewhere) or secrets.token_hex(8)
+            if elsewhere:
+                choice["elsewhere"] = sorted(elsewhere)
             if whole(row.loot):         # read already, maybe before a tooltip covered part of it
                 choice["loot"] = row.loot
             old = next((i for i, c in enumerate(self.choices) if c["id"] == choice["id"]), None)
@@ -97,7 +140,7 @@ class Tracker:
                     choice["spot"] = self.choices[old]["spot"]
                 self._forget(self.choices[old])
                 self.choices[old] = choice
-            self._last_click = (self._panel, self.rows, now, choice["id"])
+            self._last_click = (self._panel, now, choice["id"])
             self._save()
             self.share("pick", choice)
             return choice
@@ -137,14 +180,16 @@ class Tracker:
                 if any(c is choice for c in self.choices):      # not changed or removed meanwhile
                     self.share("update", choice)
 
-    def _changes_last(self, now):
-        if not self._last_click:
-            return False
-        panel, rows, when, _ = self._last_click
+    def _changes(self, choice, now, elsewhere):
+        """The id of the choice that this one replaces, made in the same Remnant, or None."""
+        panel, when, last = self._last_click or (None, 0, None)
         if panel == self._panel:
-            return True
-        return (now - when < REOPEN_SECONDS and len(rows) == len(self.rows)
-                and all(same_row(a, b) for a, b in zip(rows, self.rows)))
+            return last
+        for old in reversed(self.choices):
+            recent = old["id"] == last and now - when < REOPEN_SECONDS
+            if old["id"] not in elsewhere and same_remnant(old, choice, part=recent):
+                return old["id"]
+        return None
 
     def _identify(self, image):
         best = closest(self.runes, image)

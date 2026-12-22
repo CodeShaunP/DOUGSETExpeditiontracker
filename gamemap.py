@@ -337,6 +337,14 @@ class Follower:
                 place = near
         area.spots[id] = place
 
+    def elsewhere(self, now):
+        """Ids of picks that are surely in another remnant than the one beside the player."""
+        here, area, opened = self.here, self.area, self.opened      # they change on another thread
+        if not here or here[0] is not area or (opened or now) - here[3] > 10:
+            return set()
+        # Either place can be that of the player instead of the remnant's own.
+        return {id for id, place in list(area.spots.items()) if np.hypot(*(place - here[1])) > 2 * NEAR}
+
     def spot(self, id):
         """The spot of a pick made here as text, once enough of the walls is known."""
         for area in [*self.areas, self.new]:

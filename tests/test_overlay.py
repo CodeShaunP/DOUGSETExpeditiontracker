@@ -8,7 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parents[1]))
 from detector import SAME_RUNE, Detector, similarity
 from learn import cut, learn
-from tracker import Tracker, closest, load_known
+from tracker import Tracker, closest, load_known, same_remnant
 
 REF = cv2.imread(str(Path(__file__).with_name("reference.png")))
 SHORT = cv2.imread(str(Path(__file__).with_name("short.png")))     # rewards beside the runes
@@ -108,6 +108,91 @@ def test_tooltip_over_the_spiked_rune(tmp_path):
     assert similarity(t.runes[t.choices[0]["carried"][0]], Detector().search(REF)[0].tiles[2].image) > .95
 
 
+def other_slot():
+    """REF as another remnant would show it: the fourth rune is carried instead of the third."""
+    img = REF.copy()
+    for top in (155, 275):
+        third, fourth = img[top:top + 70, 198:257].copy(), img[top:top + 70, 258:317].copy()
+        glyphs = third[19:57, 10:48].copy(), fourth[19:57, 10:48].copy()
+        third[19:57, 10:48], fourth[19:57, 10:48] = glyphs[1], glyphs[0]
+        img[top:top + 70, 198:257], img[top:top + 70, 258:317] = fourth, third
+    return img
+
+
+def opened(t, panel, now):
+    """Opens a remnant some time after another panel was closed."""
+    t.scan(np.zeros_like(panel), now - 2)
+    t.scan(panel, now)
+
+
+def known_size(folder, frame=REF):
+    t = Tracker(folder)
+    t.detector.search(frame)
+    return t
+
+
+def test_other_slot():
+    assert slots(Detector().search(other_slot())) == [(6, [3]), (6, [3])]
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_changing_an_earlier_remnant(tmp_path, restart):
+    ref, short = screen(), screen(panel=SHORT)      # the same size of game
+    t = known_size(tmp_path, ref)
+    opened(t, ref, 10)
+    first = t.click(700, 310, 10)["id"]
+    opened(t, short, 20)
+    second = t.click(700, 310, 20)["id"]
+    if restart:
+        t = known_size(tmp_path, ref)
+    opened(t, ref, 30)
+    changed = t.click(700, 420, 30)
+    assert [c["id"] for c in t.choices] == [first, second] and t.choices[0] is changed
+
+
+def test_place_tells_equal_remnants_apart(tmp_path):
+    t = known_size(tmp_path)
+    opened(t, REF, 10)
+    first = t.click(600, 250, 10)
+    opened(t, REF, 20)
+    second = t.click(600, 250, 20, {first["id"]})
+    assert t.choices == [first, second] and second["elsewhere"] == [first["id"]]
+    opened(t, REF, 30)
+    t.click(600, 360, 30, {second["id"]})
+    assert [c["id"] for c in t.choices] == [first["id"], second["id"]] and t.choices[1] is second
+
+
+def test_tooltip_over_a_whole_row(tmp_path):
+    """Reopened with the first row covered all the time, or only when it is clicked."""
+    ref, short = screen(), screen(panel=SHORT)
+    covered = ref.copy()
+    covered[210:335, 160:910] = 15
+    for name, late in (("always", False), ("late", True)):
+        t = known_size(tmp_path / name, ref)
+        opened(t, ref, 10)
+        t.click(700, 310, 10)
+        opened(t, ref if late else covered, 200 if late else 30)
+        t.scan(covered, 200.2 if late else 30.2)
+        assert len(t.rows) == 1
+        assert t.click(700, 420, 200.3 if late else 30.3)["remnant"] and len(t.choices) == 1
+        opened(t, short, 400)
+        t.click(700, 310, 400)
+        assert len(t.choices) == 2
+
+
+def test_same_remnant():
+    a, b, c, d = (["Earth", n, "Moon"] for n in ("Fire", "Cold", "Life", "Ward"))
+
+    def same(rows, others, slots=(1,), other_slots=(1,), **more):
+        return same_remnant({"remnant": rows, "slots": slots}, {"remnant": others, "slots": other_slots}, **more)
+
+    assert same([a, b], [a, b]) and same([a, b], [a, b], other_slots=()) and same([a, b], [a, b], other_slots=(1, 2))
+    assert not same([a, b], [a, b], other_slots=(2,))
+    assert same([a, b, c, d], [a, ["Earth", "", "Moon"], c]) and not same([a, b], [a, c], part=True)
+    assert not same([a, b], [b]) and same([a, b], [b], part=True) and not same([a, b, c], [b], part=True)
+    assert not same([], []) and not same_remnant({}, {"remnant": [a]})
+
+
 def test_choices(tmp_path):
     t = Tracker(tmp_path)
     t.detector.search(REF)
@@ -124,8 +209,12 @@ def test_choices(tmp_path):
     assert [c["carried"] for c in t.choices] == [first]
     t.scan(blank, 11)
     t.scan(REF, 200)
-    t.click(600, 250, 200)                           # next remnant
-    assert [c["carried"] for c in t.choices] == [first, first]
+    t.click(600, 360, 200)                           # reopened much later: still a change
+    assert [c["carried"] for c in t.choices] == [second]
+    t.scan(blank, 201)
+    t.scan(other_slot(), 400)
+    t.click(600, 250, 400)                           # another remnant with the same combinations
+    assert len(t.choices) == 2 and t.choices[0]["carried"] == second
     t.rename(first[0], "Test")
     again = Tracker(tmp_path)
     assert again.choices == t.choices and again.names == {first[0]: "Test"}
