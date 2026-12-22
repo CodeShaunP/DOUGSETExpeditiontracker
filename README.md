@@ -20,7 +20,10 @@ Drag the window by its title, somewhere that doesn't cover the panel.
   reopen it within a minute.
 - Runes the tracker knows are named automatically. For any other, click **Name this rune** once; the name is
   remembered. Click a name to change it.
-- **✕** on a line removes it. **New expedition** clears the list but keeps the names.
+- The table beside the list shows the runes you still **need** on the left and the ones you **have**, carried in this
+  expedition, on the right. Purple runes have purple names. **Hide table** makes the window small again. The runes and
+  their order are in `runelist.py`.
+- **✕** on a line removes it. **New expedition** clears the list and the table but keeps the names.
 
 The list is saved in `data`, so closing the overlay loses nothing.
 

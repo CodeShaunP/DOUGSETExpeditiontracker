@@ -12,11 +12,13 @@ from tkinter import simpledialog
 import cv2
 import numpy as np
 
+from runelist import PURPLE
 from tracker import Tracker, closest
 
 GAME_TITLE = "Path of Exile 2"
 SCAN_SECONDS = 0.2
 BG, PANEL, FG, DIM, GOLD = "#17130f", "#241d16", "#e8dcc4", "#95876f", "#d9a441"
+VIOLET, LINE = "#c79bff", "#4a3d2c"
 
 
 class Game:
@@ -106,8 +108,14 @@ class Overlay:
         for w in (head, title):
             w.bind("<Button-1>", self._grab)
             w.bind("<B1-Motion>", self._drag)
-        self.body = tk.Frame(frame, bg=BG)
-        self.body.pack(fill="both", padx=8, pady=6)
+        self.toggle = self._button(head, "Hide table", self._toggle_table)
+        self.toggle.pack(side="right", padx=6)
+        middle = tk.Frame(frame, bg=BG)
+        middle.pack(fill="both", padx=8, pady=6)
+        self.body = tk.Frame(middle, bg=BG)
+        self.body.pack(side="left", anchor="n")
+        self.table = tk.Frame(middle, bg=BG)
+        self.table.pack(side="right", anchor="n", padx=(16, 0))
         self.status = tk.Label(frame, bg=BG, fg=DIM, font=("Segoe UI", 9), anchor="w",
                                justify="left", wraplength=300)
         self.status.pack(fill="x", padx=8, pady=(0, 6))
@@ -130,6 +138,13 @@ class Overlay:
 
     def _drag(self, e):
         self.root.geometry(f"+{e.x_root - self.grip[0]}+{e.y_root - self.grip[1]}")
+
+    def _toggle_table(self):
+        if self.table.winfo_manager():
+            self.table.pack_forget()
+        else:
+            self.table.pack(side="right", anchor="n", padx=(16, 0))
+        self.toggle.config(text="Hide table" if self.table.winfo_manager() else "Show table")
 
     def _scan_loop(self):
         import mss
@@ -188,6 +203,33 @@ class Overlay:
                 tk.Label(info, text="No rune carried", bg=BG, fg=DIM, font=("Segoe UI", 10)).pack(anchor="w")
             self._picture(info, cv2.imread(str(t.folder / choice["reward"])), 20).pack(anchor="w")
             info.pack(side="left", padx=6)
+
+        self._draw_table()
+
+    def _draw_table(self):
+        """Runes still needed on the left, runes carried in this expedition on the right."""
+        for w in self.table.winfo_children():
+            w.destroy()
+        groups, unnamed = self.tracker.need_have()
+        # Each side is a list of groups of (text, color); a line separates the groups.
+        need = [[(name, VIOLET if name in PURPLE else FG) for name, n in g if not n] for g in groups]
+        have = [[(f"{name} ×{n}" if n > 1 else name, VIOLET if name in PURPLE else FG)
+                 for name, n in g if n] for g in groups]
+        if unnamed:
+            have.append([(f"{unnamed} not named yet", DIM)])
+        for column, (title, side) in enumerate((("Need", need), ("Have", have))):
+            box = tk.Frame(self.table, bg=BG)
+            box.grid(row=0, column=2 * column, sticky="n")
+            count = sum(len(g) for g in side) - (title == "Have" and bool(unnamed))
+            tk.Label(box, text=f"{title} ({count})", bg=PANEL, fg=GOLD, width=16, anchor="w", padx=4,
+                     font=("Segoe UI", 10, "bold")).pack(fill="x", pady=(0, 2))
+            for i, group in enumerate(g for g in side if g):
+                if i:
+                    tk.Frame(box, bg=LINE, height=1).pack(fill="x", pady=2)
+                for text, color in group:
+                    tk.Label(box, text=text, bg=BG, fg=color, anchor="w", padx=4, pady=0, bd=0,
+                             font=("Segoe UI", 9)).pack(fill="x")
+        tk.Frame(self.table, bg=LINE, width=1).grid(row=0, column=1, sticky="ns", padx=4)
 
     def _picture(self, parent, image, height):
         if image is None:

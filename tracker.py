@@ -2,11 +2,13 @@
 import json
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 
 import cv2
 
 from detector import SAME_RUNE, Detector, same_row, similarity
+from runelist import GROUPS, listed
 
 REOPEN_SECONDS = 60    # reopening the same Remnant within this time changes the choice
 CLOSED_SECONDS = 1.0
@@ -119,6 +121,19 @@ class Tracker:
     def name(self, rune):
         """The name typed for a rune, else the one it is recognized by, else None."""
         return self.names.get(rune) or self._recognized.get(rune)
+
+    def need_have(self):
+        """What the need/have table shows: (groups, unnamed).
+
+        Each group is a list of (rune name, times carried in this expedition). A last
+        group holds carried runes with a name that isn't in the list. `unnamed` counts
+        the carried runes that have no name yet.
+        """
+        with self.lock:
+            names = [self.name(rune) for choice in self.choices for rune in choice["carried"]]
+        have = Counter(listed(n) for n in names if n)
+        groups = [[(name, have.pop(name, 0)) for name in group] for group in GROUPS]
+        return groups + [sorted(have.items())], names.count(None)
 
     def rename(self, rune, name):
         with self.lock:
