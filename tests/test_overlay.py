@@ -228,6 +228,23 @@ def test_known_runes_are_named(tmp_path, scale, size):
     assert read[1][5] == "Bloodletting"
 
 
+@pytest.mark.parametrize("scale,size", [(1, (1440, 2560)), (.75, (1080, 1920)), (1.5, (2160, 3840))])
+@pytest.mark.parametrize("down", [0, 1])
+def test_long_reward_beside_the_runes(tmp_path, scale, size, down):
+    """The letters of "1x The Greatwolf's Rune of Willpower" were taken for more runes."""
+    row = cv2.imread(str(Path(__file__).with_name("long.png")))
+    panel = SHORT.copy()
+    panel[145:145 + row.shape[0], 62:62 + row.shape[1]] = row
+    frame = screen(scale, size, at=(100, 60 + down), panel=panel)
+    t = Tracker(tmp_path)
+    t.detector.search(frame)
+    t.scan(frame, 1)
+    assert slots(t.rows) == [(5, [2, 4])] + SHORT_SLOTS[1:]
+    choice = t.click(100 + 500 * scale, 60 + 180 * scale, 1)
+    assert [t.name(r) for r in choice["carried"]] == ["Toxic", "Momentum"]
+    assert cv2.imread(str(tmp_path / choice["reward"])).shape[1] > 410     # the text is 411 wide
+
+
 def test_known_runes_differ():
     known = load_known()
     assert len(known) >= 8

@@ -81,10 +81,15 @@ def _is_tile(img, x, y):
         return False
     v = img[y:y + TILE, x:x + TILE].max(axis=2)
     inner = v[6:44, 6:44]
-    border = np.concatenate([v[:2].ravel(), v[-2:].ravel(), v[:, :2].ravel(), v[:, -2:].ravel()])
+    sides = [v[:2], v[-2:], v[:, :2], v[:, -2:]]
+    border = np.concatenate([s.ravel() for s in sides])
     light = np.percentile(inner, 80)
     # Glyphs give a spread of 36 and up, empty slots 13 and below.
     if inner.std() < 24 or light < 130 or light - np.median(border) < 8:
+        return False
+    # Reward text can pass for a glyph, but has no frame. The gold outline can hide a side of a
+    # real one; the second darkest side still stands out by 30 and up, around text by 16 at most.
+    if sorted(light - np.median(s) for s in sides)[-2] < 22:
         return False
     # The light part is parchment: pale, and warmer than grey.
     middle = (inner >= np.percentile(inner, 40)) & (inner <= np.percentile(inner, 80))
@@ -285,7 +290,8 @@ def _is_short(img, x, y):
 
 def _reward(img, x, y, runes, short):
     if short:
-        strip = img[y + 4:y + 47, x + runes * PITCH:x + 716]
+        # Long text starts right at the end of the last tile's space, so keep a little before it.
+        strip = img[y + 4:y + 47, x + runes * PITCH - 4:x + 716]
     else:
         strip = img[max(0, y + 58):y + 101, max(0, x - 2):x + 716]
     if not strip.size:
