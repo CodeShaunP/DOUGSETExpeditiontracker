@@ -14,7 +14,7 @@ import certifi
 from websockets.exceptions import ConnectionClosed, WebSocketException
 from websockets.sync.client import connect
 
-RELAY = ""          # address of the relay, like "https://expedition-relay.example.workers.dev"; empty: no party mode
+RELAY = "https://expedition-relay.dougsetrelay.workers.dev"      # empty: no party mode
 ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"       # without letters that look like digits
 LONGEST_WAIT = 60   # seconds between tries to connect
 
