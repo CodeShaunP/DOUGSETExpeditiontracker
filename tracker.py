@@ -13,6 +13,7 @@ from runelist import GROUPS, listed
 
 REOPEN_SECONDS = 60    # reopening the same Remnant within this time changes the choice
 CLOSED_SECONDS = 1.0
+NAMED = 0.6            # enough for a name: read small or off-center, the right one scores 0.69 and up, others 0.48 at most
 KNOWN = Path(__file__).parent / "assets" / "runes"     # one picture per rune, named after it
 
 
@@ -20,10 +21,10 @@ def load_known(folder=KNOWN):
     return {p.stem: read_picture(p) for p in sorted(Path(folder).glob("*.png"))}
 
 
-def closest(runes, image):
+def closest(runes, image, alike=SAME_RUNE):
     """Key of the picture in `runes` that shows the same rune, or None."""
     best = max(runes, key=lambda k: similarity(runes[k], image), default=None)
-    return best if best and similarity(runes[best], image) >= SAME_RUNE else None
+    return best if best and similarity(runes[best], image) >= alike else None
 
 
 class Tracker:
@@ -51,7 +52,7 @@ class Tracker:
             choice.setdefault("id", secrets.token_hex(8))
         self.runes = {p.stem: read_picture(p) for p in self.images.glob("rune*.png")}
         self.known = load_known()
-        self._recognized = {k: closest(self.known, v) for k, v in self.runes.items()}
+        self._recognized = {k: closest(self.known, v, NAMED) for k, v in self.runes.items()}
 
     def scan(self, frame, now=None):
         now = time.monotonic() if now is None else now
@@ -79,7 +80,7 @@ class Tracker:
                       "carried": [self._identify(i) for i in row.carried],
                       "reward": self._save_reward(row.reward),
                       # Tells party members' picks in the same remnant apart from picks in another.
-                      "remnant": [[closest(self.known, t.image) or "" for t in r.tiles] for r in self.rows]}
+                      "remnant": [[closest(self.known, t.image, NAMED) or "" for t in r.tiles] for r in self.rows]}
             old = next((i for i, c in enumerate(self.choices) if c["id"] == choice["id"]), None)
             if old is None:
                 self.choices.append(choice)
@@ -122,10 +123,12 @@ class Tracker:
     def _identify(self, image):
         best = closest(self.runes, image)
         if best:
+            if not self._recognized.get(best):      # saved from a poor picture, this one may be better
+                self._recognized[best] = closest(self.known, image, NAMED)
             return best
         rune = f"rune{max((int(k[4:]) for k in self.runes), default=0) + 1:03d}"
         self.runes[rune] = image
-        self._recognized[rune] = closest(self.known, image)
+        self._recognized[rune] = closest(self.known, image, NAMED)
         save_picture(self.images / f"{rune}.png", image)
         return rune
 

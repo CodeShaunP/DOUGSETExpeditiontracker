@@ -114,6 +114,7 @@ def _is_tile(img, x, y):
 class Detector:
     def __init__(self):
         self.ratio = None        # tile width / window height, once known
+        self._sure = False       # measured again since the panel opened, with the same result
         self._sweep = [GUESS * 1.04 ** k for k in sorted(range(-14, 15), key=abs)]
         self._next = 0
         self._scans = 0
@@ -123,6 +124,16 @@ class Detector:
         """Rows visible in a BGR frame. `previous` rows fill in for ones a tooltip covers."""
         rows = self._read(frame, self.ratio, previous) if self.ratio else []
         self._scans += 1
+        if not rows:
+            self._sure = False
+        elif not self._sure:
+            # Measured while the panel was still opening, the size can be a few percent off. The
+            # rows are still found then, but runes further along are cut out beside their middle.
+            again = self._refine(frame, self.ratio)
+            if again:
+                self._sure = abs(again / self.ratio - 1) < 0.007      # _refine itself varies by 0.005
+                self.ratio = again
+                rows = self._read(frame, again, previous if self._sure else ())
         if rows or (self.ratio and self._scans % 4):
             return rows
         # Nothing at the known size: try one other, now and then, so an idle scan stays cheap.
