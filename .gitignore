@@ -3,6 +3,8 @@ test-data/
 .venv/
 __pycache__/
 .pytest_cache/
+node_modules/
+.wrangler/
 build/
 dist/
 probe/
