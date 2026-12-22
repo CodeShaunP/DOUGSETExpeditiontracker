@@ -82,6 +82,8 @@ def test_loot_name_is_saved_with_the_choice(tmp_path):
 def test_split_count():
     assert split_count("3x Regal Orb") == (3, "Regal Orb")
     assert split_count("Regal Orb") == (1, "Regal Orb")
+    assert split_count("Runes gain: 1xOlroth's Saga") == (1, "Olroth's Saga")      # as read in the game
+    assert split_count("Runes gain: 3x Regal Orb") == (3, "Regal Orb")
 
 
 def test_find_does_not_mix_up_similar_items():
