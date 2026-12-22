@@ -12,7 +12,7 @@ from tkinter import simpledialog
 import cv2
 import numpy as np
 
-from tracker import Tracker
+from tracker import Tracker, closest
 
 GAME_TITLE = "Path of Exile 2"
 SCAN_SECONDS = 0.2
@@ -178,9 +178,9 @@ class Overlay:
             info = tk.Frame(line, bg=BG)
             for rune in choice["carried"]:
                 self._picture(line, t.runes.get(rune), 42).pack(side="left", padx=3)
-                name = self._button(info, t.names.get(rune) or "Name this rune", lambda r=rune: self._rename(r))
+                name = self._button(info, t.name(rune) or "Name this rune", lambda r=rune: self._rename(r))
                 name.config(font=("Segoe UI", 10, "bold"))
-                if t.names.get(rune):
+                if t.name(rune):
                     name.config(fg=FG)
                     name.bind("<Leave>", lambda e: e.widget.config(fg=FG))
                 name.pack(anchor="w")
@@ -200,7 +200,7 @@ class Overlay:
 
     def _rename(self, rune):
         name = simpledialog.askstring("Rune name", "Name for this rune:", parent=self.root,
-                                      initialvalue=self.tracker.names.get(rune, ""))
+                                      initialvalue=self.tracker.name(rune) or "")
         if name is not None:
             self.tracker.rename(rune, name)
 
@@ -219,6 +219,7 @@ def main():
         print(f"{len(rows)} row(s) found")
         for r in rows:
             print(f"  {len(r.tiles)} runes, carried: slot {[i + 1 for i, t in enumerate(r.tiles) if t.carried]}")
+            print("    " + ", ".join(closest(tracker.known, t.image) or "?" for t in r.tiles))
         if rows:
             tracker.scan(frame)
             tracker.click((rows[0].x + 5) / tracker.detector.scale, (rows[0].y + 5) / tracker.detector.scale)

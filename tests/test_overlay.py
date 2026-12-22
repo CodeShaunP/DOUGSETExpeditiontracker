@@ -7,7 +7,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 from detector import Detector, similarity
-from tracker import Tracker
+from learn import cut, learn
+from tracker import Tracker, closest, load_known
 
 REF = cv2.imread(str(Path(__file__).with_name("reference.png")))
 SHORT = cv2.imread(str(Path(__file__).with_name("short.png")))     # rewards beside the runes
@@ -196,3 +197,46 @@ def test_partly_covered_spikes_keep_both_runes():
     for r in old:
         r.tiles[4].carried = True
     assert slots(d.scan(REF, old)) == [(6, [2, 4]), (6, [2, 4])]
+
+
+NAMED = cv2.imread(str(Path(__file__).with_name("named.png")))     # Shaun's crop of one row, two of them carried
+NAMES = ["Celestial", "Wisdom", "Protective", "Rage", "Bond"]
+
+
+@pytest.mark.parametrize("scale,size", [(1, (1440, 2560)), (.75, (1080, 1920)), (1.5, (2160, 3840))])
+def test_known_runes_are_named(tmp_path, scale, size):
+    known = Tracker(tmp_path).known
+    read = [[closest(known, t.image) for t in r.tiles] for r in Detector().search(screen(scale, size))]
+    assert [read[0][i] for i in (0, 2, 4, 5)] == ["Rage", "Bloodletting", "Time", "Wisdom"]
+    assert read[1][5] == "Bloodletting"
+
+
+def test_known_runes_differ():
+    known = load_known()
+    assert len(known) >= 8
+    assert all(similarity(known[a], known[b]) < .6 for a in known for b in known if a < b)
+
+
+def test_typed_name_wins_over_the_recognized_one(tmp_path):
+    t = Tracker(tmp_path)
+    rune = t._identify(cut(NAMED, 5)[4])
+    assert t.name(rune) == "Bond"
+    t.rename(rune, "Mine")
+    assert Tracker(tmp_path).name(rune) == "Mine"
+    t.rename(rune, "")
+    assert Tracker(tmp_path).name(rune) == "Bond"        # also for runes saved earlier
+
+
+def test_learning_a_row(tmp_path):
+    assert learn(NAMED, NAMES, tmp_path) == NAMES
+    assert learn(NAMED, [n.lower() for n in NAMES], tmp_path) == []
+    for wrong in (NAMES[:4], NAMES[1:], NAMES + ["Extra"], NAMES[::-1], ["New"] + NAMES[1:]):
+        with pytest.raises(ValueError):
+            learn(NAMED, wrong, tmp_path)
+    assert sorted(p.stem for p in tmp_path.glob("*.png")) == sorted(NAMES)
+
+
+def test_two_carried_runes_in_a_real_row():
+    """The crop cuts off just above the spikes, so add a little room there."""
+    img = cv2.copyMakeBorder(NAMED, 12, 0, 0, 0, cv2.BORDER_REPLICATE)
+    assert sorted(x for _, x, _ in Detector._anchors(img)) == [192, 252]
