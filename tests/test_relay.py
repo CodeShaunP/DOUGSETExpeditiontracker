@@ -4,6 +4,8 @@ import secrets
 from itertools import count
 
 import pytest
+
+pytest.importorskip("websockets")
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.sync.client import connect
 
