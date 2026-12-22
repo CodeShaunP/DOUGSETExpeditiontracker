@@ -42,6 +42,22 @@ is installed until you click it. **Settings** has **Check for updates**. An upda
 The list, names and settings are saved in `%LOCALAPPDATA%\Expedition Tracker`, so closing the overlay loses nothing.
 Uninstalling leaves that folder.
 
+## Party mode
+
+Everyone in a party sees the same list, table and map total, and changes show up within a second.
+
+- The one who opens the maps clicks **Party**, then **Create party**, and gives the others the code. The party starts
+  with that person's list.
+- The others click **Party**, type the code and click **Join**. Their own list comes back when they leave.
+- Anyone can add, change or remove lines. A Remnant counts once, whoever clicks in it: the last choice stays.
+- Only the host, who created the party, starts a new expedition, with **Traverse** or the button.
+- Without a connection your own tracker keeps working, and your changes are sent once it is back.
+- Only names of runes and loot are sent, never pictures. A code stops working when nobody used it for 7 days.
+
+The trackers meet at a small relay on Cloudflare. `relay/README.md` tells how to put one online; its address goes in
+`RELAY` in `party.py`. Without an address there is no Party button. To try another relay:
+`run.bat --relay http://localhost:8787`
+
 ## Good to know
 
 - Prices come straight from poe.ninja, at most once an hour, and are kept on disk. poe.ninja asks apps with many

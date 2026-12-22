@@ -1,5 +1,6 @@
 """Turns clicks on panel rows into the list of runes carried forward."""
 import json
+import secrets
 import threading
 import time
 from collections import Counter
@@ -36,7 +37,8 @@ class Tracker:
         self.changed = True
         self._panel = 0              # counts panel openings
         self._last_seen = 0.0
-        self._last_click = None      # (panel number, rows, time)
+        self._last_click = None      # (panel number, rows, time, the choice's id)
+        self.share = lambda kind, choice=None, **more: None      # party mode listens here for changes
         self.names, self.choices = {}, []
         state = self.folder / "state.json"
         if state.exists():
@@ -45,6 +47,8 @@ class Tracker:
                 self.names, self.choices = data["names"], data["choices"]
             except (ValueError, KeyError):
                 state.replace(state.with_suffix(".broken.json"))
+        for choice in self.choices:         # saved before choices had one
+            choice.setdefault("id", secrets.token_hex(8))
         self.runes = {p.stem: read_picture(p) for p in self.images.glob("rune*.png")}
         self.known = load_known()
         self._recognized = {k: closest(self.known, v) for k, v in self.runes.items()}
@@ -71,13 +75,20 @@ class Tracker:
             row = next((r for r in self.rows if r.contains(nx, ny)), None)
             if row is None:
                 return None
-            choice = {"carried": [self._identify(i) for i in row.carried],
-                      "reward": self._save_reward(row.reward)}
-            if self._changes_last(now) and self.choices:
-                self._drop(len(self.choices) - 1)
-            self.choices.append(choice)
-            self._last_click = (self._panel, self.rows, now)
+            choice = {"id": self._last_click[3] if self._changes_last(now) else secrets.token_hex(8),
+                      "carried": [self._identify(i) for i in row.carried],
+                      "reward": self._save_reward(row.reward),
+                      # Tells party members' picks in the same remnant apart from picks in another.
+                      "remnant": [[closest(self.known, t.image) or "" for t in r.tiles] for r in self.rows]}
+            old = next((i for i, c in enumerate(self.choices) if c["id"] == choice["id"]), None)
+            if old is None:
+                self.choices.append(choice)
+            else:
+                self._forget(self.choices[old])
+                self.choices[old] = choice
+            self._last_click = (self._panel, self.rows, now, choice["id"])
             self._save()
+            self.share("pick", choice)
             return choice
 
     def read_loot(self):
@@ -89,18 +100,20 @@ class Tracker:
             with self.lock:
                 row.loot, row.read = loot, True
         with self.lock:
-            todo = [c for c in self.choices if "loot" not in c]
+            todo = [c for c in self.choices if "loot" not in c and c["reward"]]
         for choice in todo:
             image = read_picture(self.folder / choice["reward"])
             loot = "" if image is None else read_line(image)
             with self.lock:
                 choice["loot"] = loot
                 self._save()
+                if any(c is choice for c in self.choices):      # not changed or removed meanwhile
+                    self.share("update", choice)
 
     def _changes_last(self, now):
         if not self._last_click:
             return False
-        panel, rows, when = self._last_click
+        panel, rows, when, _ = self._last_click
         if panel == self._panel:
             return True
         return (now - when < REOPEN_SECONDS and len(rows) == len(self.rows)
@@ -121,26 +134,62 @@ class Tracker:
         save_picture(self.folder / name, image)
         return name
 
-    def _drop(self, index):
-        gone = self.choices.pop(index)
-        (self.folder / gone["reward"]).unlink(missing_ok=True)
+    def _forget(self, choice):
+        """Deletes the picture of a choice that leaves the list."""
+        if choice["reward"]:
+            (self.folder / choice["reward"]).unlink(missing_ok=True)
 
-    def remove(self, index):
+    def remove(self, id):
         with self.lock:
-            if index == len(self.choices) - 1:
-                self._last_click = None
-            self._drop(index)
-            self._save()
+            for choice in [c for c in self.choices if c["id"] == id]:
+                self._forget(choice)
+                self.choices.remove(choice)
+                self._save()
+                self.share("remove", id=id)
 
     def reset(self):
         with self.lock:
-            while self.choices:
-                self._drop(0)
+            gone = [c["id"] for c in self.choices]
+            self.replace([])
+            if gone:
+                self.share("clear", ids=gone)
+
+    def replace(self, choices):
+        """Shows another list in place of this one."""
+        with self.lock:
+            for choice in self.choices:
+                self._forget(choice)
+            self.choices = choices
             self._last_click = None
             self._save()
 
+    def put_aside(self):
+        """Empties the list and returns what was in it, to `replace` it with later."""
+        with self.lock:
+            choices, self.choices = self.choices, []
+            self._last_click = None
+            self._save()
+            return choices
+
+    def show(self, picks):
+        """Shows a party's list: {"id", "carried": rune names, "loot"}. Choices made here keep their pictures."""
+        with self.lock:
+            mine = {c["id"]: c for c in self.choices if c["reward"]}
+            choices = [mine.pop(p["id"], None) or {**p, "carried": ["=" + (n or "") for n in p["carried"]],
+                                                   "reward": None} for p in picks]
+            for choice in mine.values():
+                self._forget(choice)
+            if choices != self.choices:
+                self.choices = choices
+                self._save()
+
     def name(self, rune):
-        """The name typed for a rune, else the one it is recognized by, else None."""
+        """The name typed for a rune, else the one it is recognized by, else None.
+
+        A rune from another party member is "=" and its name there, as its picture is not sent.
+        """
+        if rune.startswith("="):
+            return rune[1:] or None
         return self.names.get(rune) or self._recognized.get(rune)
 
     def need_have(self):
@@ -160,6 +209,9 @@ class Tracker:
         with self.lock:
             self.names[rune] = name.strip()
             self._save()
+            for choice in self.choices:
+                if rune in choice["carried"]:
+                    self.share("update", choice)
 
     def _save(self):
         temp = self.folder / "state.tmp"

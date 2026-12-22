@@ -14,6 +14,7 @@ import cv2
 import numpy as np
 
 from labels import Labels, currency_picture
+from party import Party, read_code
 from pictures import read_picture
 from prices import Prices
 from runelist import PURPLE
@@ -23,7 +24,7 @@ from updates import INSTALLED, VERSION, Updates
 
 GAME_TITLE = "Path of Exile 2"
 SCAN_SECONDS = 0.2
-NOTICE_SECONDS = 15     # how long the status line says that a new map was noticed
+NOTICE_SECONDS = 15     # how long the status line says what a click on Traverse did
 BG, PANEL, FG, DIM, GOLD = "#17130f", "#241d16", "#e8dcc4", "#95876f", "#d9a441"
 VIOLET, LINE = "#c79bff", "#4a3d2c"
 
@@ -96,15 +97,16 @@ class Game:
 
 
 class Overlay:
-    def __init__(self, tracker, game=None):
+    def __init__(self, tracker, game=None, relay=None):
         self.tracker, self.game = tracker, game
+        self.party = Party(tracker, relay)
         self.prices = Prices(tracker.folder)
         self.updates = Updates(tracker.folder)
-        self.settings = self._shown = None
+        self.settings = self.party_window = self._shown = None
         self.area = None
         self.frame = None           # the last screenshot of the game, from the scan loop
         self.screen = None          # for screenshots from the window's own thread
-        self.new_map = None         # when Traverse was last clicked
+        self.notice = None          # (text, when) for the status line
         self.error = self.loot_error = None
         self.root = root = tk.Tk()
         root.title("Carried runes")
@@ -120,8 +122,10 @@ class Overlay:
         title = tk.Label(head, text="Carried runes", bg=PANEL, fg=GOLD, font=("Segoe UI", 11, "bold"))
         title.pack(side="left", padx=8, pady=5)
         self._button(head, "✕", root.destroy).pack(side="right", padx=6)
-        self._button(head, "New expedition", tracker.reset).pack(side="right", padx=6)
+        self._button(head, "New expedition", self._new_expedition).pack(side="right", padx=6)
         self._button(head, "Settings", self._open_settings).pack(side="right", padx=6)
+        if self.party.relay:
+            self._button(head, "Party", self._open_party).pack(side="right", padx=6)
         for w in (head, title):
             w.bind("<Button-1>", self._grab)
             w.bind("<B1-Motion>", self._drag)
@@ -149,6 +153,7 @@ class Overlay:
             threading.Thread(target=self._scan_loop, daemon=True).start()
         threading.Thread(target=self._loot_loop, daemon=True).start()
         threading.Thread(target=self._price_loop, daemon=True).start()
+        self.party.begin()
         if INSTALLED:
             threading.Thread(target=self.updates.loop, daemon=True).start()
         self._tick()
@@ -274,6 +279,87 @@ class Overlay:
         league.bind("<<ComboboxSelected>>", choose)
         show_age()
 
+    def _new_expedition(self, start="S"):
+        """Empties the list. In a party only the host can, or every member's new map would do it for all."""
+        if self.party.can_clear:
+            self.tracker.reset()
+            self.notice = f"{start}tarted a new expedition", time.monotonic()
+        else:
+            self.notice = "Only the party's host can start a new expedition", time.monotonic()
+
+    def _open_party(self):
+        if self.party_window and self.party_window.winfo_exists():
+            self.party_window.lift()
+            return
+        party = self.party
+        self.party_window = window = tk.Toplevel(self.root, bg=BG, padx=12, pady=10)
+        window.title("Party")
+        window.attributes("-topmost", True)
+        window.resizable(False, False)
+        window.geometry(f"+{self.root.winfo_x() + 40}+{self.root.winfo_y() + 40}")
+
+        def text(parent, words, color=FG, size=10, **more):
+            return tk.Label(parent, text=words, bg=BG, fg=color, font=("Segoe UI", size), justify="left",
+                            wraplength=300, **more)
+
+        def button(parent, words, command):
+            b = self._button(parent, words, command)
+            b.config(bg=PANEL, fg=GOLD, padx=10, pady=4, font=("Segoe UI", 10, "bold"))
+            b.bind("<Leave>", lambda e: b.config(fg=GOLD))
+            return b
+
+        outside, inside = tk.Frame(window, bg=BG), tk.Frame(window, bg=BG)
+        text(outside, "Create a party if you are the one who opens the maps: your Traverse click clears the list "
+                      "for everyone.").pack(anchor="w")
+        button(outside, "Create party", party.start).pack(anchor="w", pady=(6, 12))
+        text(outside, "Or type the code you got. Your own list comes back when you leave.").pack(anchor="w")
+        row = tk.Frame(outside, bg=BG)
+        row.pack(anchor="w", pady=(6, 0))
+        entry = tk.Entry(row, width=12, bg=PANEL, fg=FG, insertbackground=FG, font=("Consolas", 14))
+        entry.pack(side="left", padx=(0, 8))
+
+        def join(_=None):
+            code = read_code(entry.get())
+            if code:
+                party.join(code)
+            else:
+                party.message = "A party code has 8 letters and digits, without I, O, 0 and 1"
+
+        entry.bind("<Return>", join)
+        button(row, "Join", join).pack(side="left")
+
+        code = tk.Label(inside, bg=BG, fg=GOLD, font=("Consolas", 24, "bold"))
+        code.pack(anchor="w")
+        row = tk.Frame(inside, bg=BG)
+        row.pack(anchor="w", pady=(6, 0))
+
+        def copy():
+            self.root.clipboard_clear()
+            self.root.clipboard_append(party.code or "")
+
+        button(row, "Copy code", copy).pack(side="left", padx=(0, 8))
+        button(row, "Leave party", party.leave).pack(side="left")
+        state = text(window, "", DIM, 9)
+        state.pack(side="bottom", anchor="w", pady=(8, 0))
+
+        def close():
+            if not party.code:
+                party.message = None        # it was about this window
+            window.destroy()
+
+        window.protocol("WM_DELETE_WINDOW", close)
+
+        def refresh():
+            show, hide = (inside, outside) if party.code else (outside, inside)
+            if not show.winfo_manager():
+                hide.pack_forget()
+                show.pack(anchor="w")
+            code.config(text=party.code or "")
+            state.config(text=party.status() or "")
+            window.after(200, refresh)
+
+        refresh()
+
     def _check_updates(self):
         threading.Thread(target=self.updates.check, daemon=True).start()
 
@@ -313,19 +399,17 @@ class Overlay:
             if at and area:
                 x, y = at[0] - area["left"], at[1] - area["top"]
                 if not self.tracker.click(x, y) and self._traverses(x, y, area):
-                    self.tracker.reset()
-                    self.new_map = time.monotonic()
+                    self._new_expedition("New map: s")
             self._show_labels(area)
         if self.tracker.changed:
             self.tracker.changed = False
             self._draw()
         text = self.error or ("Test image" if not self.game else
+                              self.notice[0] if self.notice and time.monotonic() - self.notice[1] < NOTICE_SECONDS else
                               "Waiting for Path of Exile 2 to be in front" if not self.area else
-                              "New map: started a new expedition" if self.new_map is not None
-                              and time.monotonic() - self.new_map < NOTICE_SECONDS else
                               f"Reading {len(self.tracker.rows)} combination(s): click one" if self.tracker.rows
                               else "Open a Remnant's Runeshape Combinations")
-        text = "\n".join(filter(None, (text, self.loot_error, self.prices.error)))
+        text = "\n".join(filter(None, (text, self.party.status(), self.loot_error, self.prices.error)))
         if self.status["text"] != text:
             self.status.config(text=text)
         self.root.after(15, self._tick)
@@ -374,13 +458,19 @@ class Overlay:
             line = tk.Frame(self.body, bg=BG)
             line.pack(fill="x", pady=3)
             tk.Label(line, text=n + 1, bg=BG, fg=DIM, width=2, font=("Segoe UI", 9)).pack(side="left")
-            self._button(line, "✕", lambda n=n: t.remove(n)).pack(side="right", padx=(8, 0))
+            self._button(line, "✕", lambda id=choice["id"]: t.remove(id)).pack(side="right", padx=(8, 0))
             info = tk.Frame(line, bg=BG)
             names = tk.Frame(info, bg=BG)
             names.pack(anchor="w")
             for i, rune in enumerate(choice["carried"]):
                 if i:
                     tk.Label(names, text="+", bg=BG, fg=DIM, font=("Segoe UI", 10)).pack(side="left", padx=2)
+                if rune == "=":             # a party member's, and without a name there too
+                    tk.Label(names, text="Unnamed rune", bg=BG, fg=DIM, font=("Segoe UI", 10)).pack(side="left")
+                    continue
+                if rune.startswith("="):
+                    tk.Label(names, text=t.name(rune), bg=BG, fg=FG, font=("Segoe UI", 10, "bold")).pack(side="left")
+                    continue
                 if not t.name(rune):        # only a rune without a name needs its picture
                     self._picture(names, t.runes.get(rune), 30).pack(side="left", padx=(0, 4))
                 name = self._button(names, t.name(rune) or "Name this rune", lambda r=rune: self._rename(r))
@@ -393,7 +483,11 @@ class Overlay:
                 tk.Label(names, text="No rune carried", bg=BG, fg=DIM, font=("Segoe UI", 10)).pack(anchor="w")
             loot = tk.Frame(info, bg=BG)
             loot.pack(anchor="w")
-            self._picture(loot, read_picture(t.folder / choice["reward"]), 20).pack(side="left")
+            if choice["reward"]:
+                self._picture(loot, read_picture(t.folder / choice["reward"]), 20).pack(side="left")
+            else:                           # picked by another party member
+                tk.Label(loot, text=choice.get("loot") or ("Loot not read" if "loot" in choice else ""), bg=BG, fg=FG,
+                         font=("Segoe UI", 10)).pack(side="left")
             price = self.prices.price(choice["loot"]) if "loot" in choice else "…"
             tk.Label(loot, text=price, bg=BG, fg=GOLD if price[:1].isdigit() or price[:1] == "<" else DIM,
                      font=("Segoe UI", 10, "bold")).pack(side="left", padx=(8, 0))
@@ -478,6 +572,7 @@ def data_folder():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", help="try a saved screenshot instead of the game; picks its first row")
+    parser.add_argument("--relay", help="address of another party relay, such as a test one")
     parser.add_argument("--data", default=data_folder(), help="where runes are saved")
     args = parser.parse_args()
     if INSTALLED:           # it has no console to print to
@@ -497,12 +592,12 @@ def main():
         if rows:
             tracker.scan(frame)
             tracker.click((rows[0].x + 5) / tracker.detector.scale, (rows[0].y + 5) / tracker.detector.scale)
-        Overlay(tracker).root.mainloop()
+        Overlay(tracker, relay=args.relay).root.mainloop()
     elif sys.platform != "win32":
         sys.exit("The live overlay needs Windows. Use --image to try a screenshot.")
     else:
         game = Game()       # sets DPI awareness, so before any window exists
-        Overlay(Tracker(args.data), game).root.mainloop()
+        Overlay(Tracker(args.data), game, args.relay).root.mainloop()
 
 
 if __name__ == "__main__":
