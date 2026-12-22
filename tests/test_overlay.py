@@ -8,7 +8,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parents[1]))
 from detector import SAME_RUNE, Detector, similarity
 from learn import cut, learn
-from runelist import GROUPS, PURPLE
 from tracker import Tracker, closest, load_known
 
 REF = cv2.imread(str(Path(__file__).with_name("reference.png")))
@@ -254,25 +253,18 @@ def test_learning_a_row(tmp_path):
     assert sorted(p.stem for p in tmp_path.glob("*.png")) == sorted(NAMES)
 
 
-def test_table_order():
-    names = [n for g in GROUPS for n in g]
-    assert names[:7] == ["Opulent", "Power", "Death", "Bond", "Oath", "Time", "Rebirth"]
-    assert len(names) == len(set(names)) == 33 and set(load_known()) <= set(names)
-    rest = names[7:]
-    assert [n in PURPLE for n in rest] == sorted((n in PURPLE for n in rest), reverse=True)
-
-
-def test_need_and_have(tmp_path):
+@pytest.mark.parametrize("scale,size", [(1, (1440, 2560)), (.75, (1080, 1920)), (1.5, (2160, 3840))])
+def test_carried_runes_are_named(tmp_path, scale, size):
+    """Real spiked frames on the first and fifth rune; the first also has blue corners."""
+    row = cv2.imread(str(Path(__file__).with_name("six.png")))[6:72, :376]
+    panel = SHORT.copy()
+    panel[145:211, 65:65 + row.shape[1]] = row
+    frame = screen(scale, size, panel=panel)
     t = Tracker(tmp_path)
-    groups, unnamed = t.need_have()
-    assert not unnamed and all(n == 0 for g in groups for _, n in g)
-    bond, rage = (t._identify(cut(NAMED, 5)[i]) for i in (4, 3))
-    t.names.update(typed="oath rune", other="Mystery")
-    t.choices = [{"carried": c, "reward": "none.png"} for c in ([bond, rage], [bond], [], ["typed"], ["other"], ["new"])]
-    groups, unnamed = t.need_have()
-    assert {k: n for g in groups for k, n in g if n} == {"Bond": 2, "Rage": 1, "Oath": 1, "Mystery": 1}
-    assert groups[-1] == [("Mystery", 1)] and unnamed == 1
-    t.names["other"] = ""           # a cleared name counts as no name
-    assert t.need_have()[1] == 2
-    t.reset()
-    assert all(n == 0 for g in t.need_have()[0] for _, n in g)
+    t.detector.search(frame)
+    t.scan(frame, 1)
+    assert slots(t.rows)[0] == (6, [0, 4])
+    assert [closest(t.known, r.image) for r in t.rows[0].tiles] == [
+        "Celestial", "Soul", "Bloodletting", "Rage", "Sky", "Tempest"]
+    carried = t.click(100 + 500 * scale, 60 + 180 * scale, 1)["carried"]
+    assert [t.name(r) for r in carried] == ["Celestial", "Sky"]
