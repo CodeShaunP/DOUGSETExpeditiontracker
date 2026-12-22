@@ -238,3 +238,29 @@ def test_map_total(tmp_path, site):
     p.choose("Standard")
     p.refresh(1001)
     assert p.total(["30x Divine Orb"]) == (1, "10", 0)
+
+
+def test_amount_covered_by_a_tooltip_is_remembered(tmp_path):
+    """"3x The Greatwolf's Rune of Claws" was once saved as "he Greatwolf's Rune of Claws"."""
+    clean = on_screen("saga.png")
+    covered = clean.copy()
+    cv2.rectangle(covered, (150, 183), (690, 226), (20, 20, 20), -1)        # up to inside the name
+    t = Tracker(tmp_path)
+    t.detector.search(clean)
+    t.scan(clean, 1)
+    t.read_loot()
+    for now in (1.2, 1.4):
+        t.scan(covered, now)
+        t.read_loot()
+    assert "1x" not in read_line(t.rows[0].reward)
+    assert t.rows[0].loot == "1x Olroth's Saga"
+    choice = t.click(400, 200, 1.6)
+    t.read_loot()
+    assert choice["loot"] == "1x Olroth's Saga"
+
+
+def test_split_count_after_other_tooltips():
+    """As read in the game: words of a rune's tooltip in front of the reward."""
+    assert split_count("Pune 1x Lesser Jeweller's Orb") == (1, "Lesser Jeweller's Orb")
+    assert split_count("e1x Swift Alloy") == (1, "Swift Alloy")
+    assert split_count("Bond Rune2x Gemcutter's Prism") == (2, "Gemcutter's Prism")

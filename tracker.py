@@ -1,5 +1,6 @@
 """Turns clicks on panel rows into the list of runes carried forward."""
 import json
+import re
 import secrets
 import threading
 import time
@@ -19,6 +20,11 @@ KNOWN = Path(__file__).parent / "assets" / "runes"     # one picture per rune, n
 
 def load_known(folder=KNOWN):
     return {p.stem: read_picture(p) for p in sorted(Path(folder).glob("*.png"))}
+
+
+def whole(loot):
+    """Was the line read from its start, "3x Regal Orb"? A rune's tooltip can cover the start."""
+    return bool(re.match(r"\d+\s*[x×]\s*\S", loot or "", re.IGNORECASE))
 
 
 def closest(runes, image, alike=SAME_RUNE):
@@ -81,6 +87,8 @@ class Tracker:
                       "reward": self._save_reward(row.reward),
                       # Tells party members' picks in the same remnant apart from picks in another.
                       "remnant": [[closest(self.known, t.image, NAMED) or "" for t in r.tiles] for r in self.rows]}
+            if whole(row.loot):         # read already, maybe before a tooltip covered part of it
+                choice["loot"] = row.loot
             old = next((i for i, c in enumerate(self.choices) if c["id"] == choice["id"]), None)
             if old is None:
                 self.choices.append(choice)
@@ -99,7 +107,9 @@ class Tracker:
         for row in rows:
             loot = read_line(row.reward)
             with self.lock:
-                row.loot, row.read = loot, True
+                if whole(loot) or not whole(row.loot):
+                    row.loot = loot
+                row.read = True
         with self.lock:
             todo = [c for c in self.choices if "loot" not in c and c["reward"]]
         for choice in todo:
