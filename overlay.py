@@ -18,6 +18,7 @@ from marks import Marks, MapWatch
 from party import Party, read_code
 from pictures import read_picture
 from prices import Prices
+from rumours import Ranks, RumourWatch
 from runelist import PURPLE
 from tracker import NAMED, Tracker, closest
 from traverse import around, on_button
@@ -220,6 +221,12 @@ class Overlay:
             self.shortcut = Shortcut(game, self.prices.settings["marks_key"])
             self.map = MapWatch(tracker, game, lambda: self.prices.settings["on_map"])
             threading.Thread(target=self.map.loop, daemon=True).start()
+            self.ranks = Ranks(root)
+            game.keep_focus(self.ranks.window, click_through=True)
+            # The box and a Remnant's panel are never open together.
+            self.rumours = RumourWatch(lambda: self.frame,
+                                       lambda: self.prices.settings["rumours"] and not tracker.rows)
+            threading.Thread(target=self.rumours.loop, daemon=True).start()
             threading.Thread(target=self._scan_loop, daemon=True).start()
         threading.Thread(target=self._loot_loop, daemon=True).start()
         threading.Thread(target=self._price_loop, daemon=True).start()
@@ -343,6 +350,10 @@ class Overlay:
                        command=use_marks).pack(anchor="w")
         if self.game:
             self._shortcut_settings(window)
+        rumours = tk.BooleanVar(window, self.prices.settings["rumours"])
+        tk.Checkbutton(window, text="Show ranks beside island rumours", variable=rumours, bg=BG, fg=FG,
+                       activebackground=BG, activeforeground=FG, selectcolor=PANEL, font=("Segoe UI", 10),
+                       command=lambda: self.prices.set("rumours", rumours.get())).pack(anchor="w", pady=(4, 0))
 
         tk.Label(window, text=f"Version {VERSION}", bg=BG, fg=FG, font=("Segoe UI", 10)
                  ).pack(anchor="w", pady=(12, 0))
@@ -547,6 +558,7 @@ class Overlay:
                 self._toggle_marks()
             self._show_labels(area)
             self._show_marks(area)
+            self.ranks.show(self.rumours.found, area, self.rumours.rumours.size)
         if self.tracker.changed:
             self.tracker.changed = False
             self._draw()
@@ -556,7 +568,7 @@ class Overlay:
                               f"Reading {len(self.tracker.rows)} combination(s): click one" if self.tracker.rows
                               else "Open a Remnant's Runeshape Combinations")
         text = "\n".join(filter(None, (text, self.party.status(), self.loot_error, self.prices.error,
-                                       self.map.error if self.game else None)))
+                                       *((self.map.error, self.rumours.error) if self.game else ()))))
         if self.status["text"] != text:
             self.status.config(text=text)
         self.root.after(15, self._tick)
@@ -601,7 +613,7 @@ class Overlay:
             names = [name(rune) or "Unnamed rune" for rune in choice["carried"]]
             words[choice["id"]] = [(n, GOLD if n == "Opulent" else VIOLET if n in PURPLE else FG) for n in names]
         covered = self.marks.show(self.map.places if self._marks_shown() else {}, words, area)
-        for window in (self.root, self.labels.window, self.settings, self.party_window):
+        for window in (self.root, self.labels.window, self.ranks.window, self.settings, self.party_window):
             if window and window.winfo_exists():
                 x, y = window.winfo_rootx(), window.winfo_rooty()
                 covered.append((x, y, x + window.winfo_width(), y + window.winfo_height()))
