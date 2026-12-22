@@ -290,12 +290,12 @@ class Overlay:
         window.update_idletasks()
         if self.game:
             self.game.keep_focus(window)
-        # Beside the tracker, on the side with room. All monitors together are one big "vroot".
+        # Beside the tracker, on the side with more room if it doesn't fit on the right. All monitors together are one big "vroot".
         root, width, height = self.root, window.winfo_reqwidth(), window.winfo_reqheight()
         left, top = root.winfo_vrootx(), root.winfo_vrooty()
         right, bottom = left + root.winfo_vrootwidth(), top + root.winfo_vrootheight()
         x = root.winfo_x() + root.winfo_width() + 8
-        if x + width > right:
+        if x + width > right and root.winfo_x() - left > right - x:
             x = root.winfo_x() - width - 8
         x = max(left, min(x, right - width))
         y = max(top, min(root.winfo_y(), bottom - height))

@@ -123,7 +123,11 @@ def test_the_table_of_reasons_opens_and_closes(window, at):
     left, right = table.winfo_x(), table.winfo_x() + table.winfo_width()
     assert left >= 0 and right <= root.winfo_screenwidth()
     assert table.winfo_y() >= 0 and table.winfo_y() + table.winfo_height() <= root.winfo_screenheight()
-    assert left >= root.winfo_x() + root.winfo_width() or right <= root.winfo_x()       # the tracker stays visible
+    before, after = root.winfo_x(), root.winfo_x() + root.winfo_width()
+    if max(before, root.winfo_screenwidth() - after) >= table.winfo_width() + 8:       # there is room beside it
+        assert left >= after or right <= before
+    else:
+        assert left == 0 or right == root.winfo_screenwidth()
     window._toggle_reasons()
     assert not table.winfo_exists()
     window._tick()
