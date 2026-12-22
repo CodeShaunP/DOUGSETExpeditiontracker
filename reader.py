@@ -1,5 +1,8 @@
 """Reads a line of game text from a picture."""
+import threading
 from functools import cache
+
+_one_at_a_time = threading.Lock()       # loot and rumours are read on different threads
 
 
 @cache
@@ -12,5 +15,6 @@ def _engine():
 
 def read_line(image):
     """The text in a BGR picture of one line, or "" if there is none."""
-    texts = _engine()(image, use_det=False, use_cls=False, use_rec=True).txts
+    with _one_at_a_time:
+        texts = _engine()(image, use_det=False, use_cls=False, use_rec=True).txts
     return texts[0].strip() if texts else ""
