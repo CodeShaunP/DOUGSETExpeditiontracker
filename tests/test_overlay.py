@@ -10,6 +10,7 @@ from detector import Detector, similarity
 from tracker import Tracker
 
 REF = cv2.imread(str(Path(__file__).with_name("reference.png")))
+SHORT = cv2.imread(str(Path(__file__).with_name("short.png")))     # rewards beside the runes
 
 
 def screen(scale=1.0, size=(1440, 2560), at=(100, 60), panel=REF):
@@ -131,3 +132,35 @@ def test_choices(tmp_path):
     assert len(again.choices) == 1
     again.reset()
     assert again.choices == [] and not list(tmp_path.glob("reward*")) and again.runes
+
+
+SHORT_SLOTS = [(4, [3])] * 4 + [(3, [])]
+
+
+@pytest.mark.parametrize("scale,size", [
+    (1, (1440, 2560)), (.75, (1080, 1920)), (1.5, (2160, 3840)), (.83, (1440, 2560))])
+def test_short_rows(scale, size):
+    rows = Detector().search(screen(scale, size, panel=SHORT))
+    assert slots(rows) == SHORT_SLOTS and all(r.short for r in rows)
+
+
+@pytest.mark.parametrize("outline", [None, 0, 1, 2, 3])
+def test_clicking_short_rows(tmp_path, outline):
+    clean = Detector().search(screen(panel=SHORT))
+    panel = SHORT.copy()
+    if outline is not None:
+        top = 151 + 70 * outline
+        panel[top - 10:top + 3, 73:802] = (120, 215, 250)
+    frame = screen(panel=panel)
+    t = Tracker(tmp_path)
+    t.detector.search(frame)
+    t.scan(frame, 1)
+    for i in range(5):
+        for y in (160, 180, 200):
+            choice = t.click(100 + 500, 60 + y + 70 * i, 1)
+            assert len(choice["carried"]) == (i < 4)
+            if i < 4:
+                assert similarity(t.runes[choice["carried"][0]], clean[i].tiles[3].image) > .95
+            reward = cv2.imread(str(tmp_path / choice["reward"]))
+            assert abs(reward.shape[1] - clean[i].reward.shape[1]) < 10
+    assert len(t.runes) == 4

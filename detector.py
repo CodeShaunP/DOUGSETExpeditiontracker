@@ -12,10 +12,11 @@ import numpy as np
 
 TILE = 50            # tile width in normalised pixels
 PITCH = 60           # tile to tile
-ROW_PITCH = 120      # row to row
+ROW_PITCH = 120      # row to row, with the reward below the runes
+SHORT_PITCH = 70     # row to row, with the reward beside the runes
 MAX_SLOTS = 10
 ROW_LEFT, ROW_RIGHT = 9, 721     # row extent relative to the first tile's left edge
-ROW_TOP, ROW_BOTTOM = 3, 104     # and relative to the tile's top edge
+ROW_TOP, ROW_BOTTOM, SHORT_BOTTOM = 3, 104, 56     # and relative to the tile's top edge
 ANCHOR = (4, 11)     # tile origin minus the template's origin
 SPIKE_SCORE = 0.7    # real spikes score 0.85 and up
 LOCK_SCORE = 0.8     # needed before trusting a newly found size
@@ -38,10 +39,12 @@ class Row:
     y: int
     tiles: list
     reward: np.ndarray   # picture of the reward text
+    short: bool = False  # the reward is beside the runes
 
     def contains(self, x, y):
+        bottom = SHORT_BOTTOM if self.short else ROW_BOTTOM
         return (self.x - ROW_LEFT <= x <= self.x + ROW_RIGHT
-                and self.y - ROW_TOP <= y <= self.y + ROW_BOTTOM)
+                and self.y - ROW_TOP <= y <= self.y + bottom)
 
     @property
     def carried(self):
@@ -196,25 +199,31 @@ class Detector:
         for _, x, y in anchors:
             key = next((k for k in spots if abs(k - y) <= 4), y)
             spots.setdefault(key, []).append(x)
-        # Rows without a spiked rune sit on the same grid.
-        for y, xs in list(spots.items()):
-            for step in (-ROW_PITCH, ROW_PITCH):
-                near = y + step
-                while not any(abs(k - near) <= 6 for k in spots) and all(
-                        any(_is_tile(img, xs[0] + i * PITCH, near) for i in side)
-                        for side in ((-1, 1), (0,))):
-                    spots[near] = []
-                    near += step
         first = {}
         for y, xs in spots.items():
-            x = xs[0] if xs else anchors[0][1]
+            x = xs[0]
             for _ in range(MAX_SLOTS):
                 if not _is_tile(img, x - PITCH, y):
                     break
                 x -= PITCH
-            while not _is_tile(img, x, y) and x < img.shape[1]:
-                x += PITCH
             first[y] = x
+        # Rows without a spiked rune start in the same column, but may be too short to
+        # reach the spiked one.
+        left = min(first.values(), default=0)
+        todo = list(first)
+        while todo:
+            y = todo.pop()
+            down = SHORT_PITCH if _is_short(img, left, y) else ROW_PITCH
+            for near in (y + down, y - SHORT_PITCH, y - ROW_PITCH):
+                if any(abs(k - near) < SHORT_PITCH - 6 for k in first):     # known, or overlaps one
+                    continue
+                if near < y and _is_short(img, left, near) != (y - near == SHORT_PITCH):
+                    continue
+                here = [x for x in range(left, left + 4 * PITCH, PITCH) if _is_tile(img, x, near)]
+                if len(here) >= 2:
+                    first[near] = here[0]
+                    spots[near] = []
+                    todo.append(near)
         rows = []
         for y, x in sorted(first.items()):
             tiles = []
@@ -224,7 +233,8 @@ class Detector:
                     break
                 tiles.append(Tile(_interior(img, tx, y).copy(), any(abs(tx - c) <= 6 for c in spots[y])))
             if tiles:
-                rows.append(Row(x, y, tiles, _reward(img, x, y)))
+                short = _is_short(img, left, y)
+                rows.append(Row(x, y, tiles, _reward(img, x, y, len(tiles), short), short))
         return rows
 
     @staticmethod
@@ -263,8 +273,17 @@ class Detector:
         return rows
 
 
-def _reward(img, x, y):
-    strip = img[max(0, y + 58):y + 101, max(0, x - 2):x + 716]
+def _is_short(img, x, y):
+    """Is there reward text on the same line as the runes? It always ends at the right edge."""
+    spot = img[max(0, y + 8):max(0, y + 44), x + MAX_SLOTS * PITCH + 10:x + 714]
+    return spot.size > 0 and int(np.count_nonzero(spot.max(axis=2) < 60)) >= 30
+
+
+def _reward(img, x, y, runes, short):
+    if short:
+        strip = img[y + 4:y + 47, x + runes * PITCH:x + 716]
+    else:
+        strip = img[max(0, y + 58):y + 101, max(0, x - 2):x + 716]
     if not strip.size:
         return np.zeros((43, 1, 3), np.uint8)
     ink = np.flatnonzero((strip.max(axis=2)[6:-6] < 60).sum(axis=0) >= 2)
