@@ -16,9 +16,11 @@ from labels import Labels, currency_picture
 from prices import Prices
 from runelist import PURPLE
 from tracker import Tracker, closest
+from traverse import around, on_button
 
 GAME_TITLE = "Path of Exile 2"
 SCAN_SECONDS = 0.2
+NOTICE_SECONDS = 15     # how long the status line says that a new map was noticed
 BG, PANEL, FG, DIM, GOLD = "#17130f", "#241d16", "#e8dcc4", "#95876f", "#d9a441"
 VIOLET, LINE = "#c79bff", "#4a3d2c"
 
@@ -96,6 +98,9 @@ class Overlay:
         self.prices = Prices(tracker.folder)
         self.settings = self._shown = None
         self.area = None
+        self.frame = None           # the last screenshot of the game, from the scan loop
+        self.screen = None          # for screenshots from the window's own thread
+        self.new_map = None         # when Traverse was last clicked
         self.error = self.loot_error = None
         self.root = root = tk.Tk()
         root.title("Carried runes")
@@ -168,8 +173,11 @@ class Overlay:
                 try:
                     area = self.game.area()
                     if area:
-                        shot = np.asarray(screen.grab(area))[:, :, :3]
-                        self.tracker.scan(np.ascontiguousarray(shot))
+                        shot = np.ascontiguousarray(np.asarray(screen.grab(area))[:, :, :3])
+                        self.frame = shot
+                        self.tracker.scan(shot)
+                    else:
+                        self.frame = None
                     self.area, self.error = area, None
                 except Exception as e:      # keep scanning, but show it
                     traceback.print_exc()
@@ -244,19 +252,44 @@ class Overlay:
         if self.game:
             at, area = self.game.clicked(), self.area
             if at and area:
-                self.tracker.click(at[0] - area["left"], at[1] - area["top"])
+                x, y = at[0] - area["left"], at[1] - area["top"]
+                if not self.tracker.click(x, y) and self._traverses(x, y, area):
+                    self.tracker.reset()
+                    self.new_map = time.monotonic()
             self._show_labels(area)
         if self.tracker.changed:
             self.tracker.changed = False
             self._draw()
         text = self.error or ("Test image" if not self.game else
                               "Waiting for Path of Exile 2 to be in front" if not self.area else
+                              "New map: started a new expedition" if self.new_map is not None
+                              and time.monotonic() - self.new_map < NOTICE_SECONDS else
                               f"Reading {len(self.tracker.rows)} combination(s): click one" if self.tracker.rows
                               else "Open a Remnant's Runeshape Combinations")
         text = "\n".join(filter(None, (text, self.loot_error, self.prices.error)))
         if self.status["text"] != text:
             self.status.config(text=text)
         self.root.after(15, self._tick)
+
+    def _traverses(self, x, y, area):
+        """Was this click, at game pixel x, y, on the Traverse button?"""
+        left, top, right, bottom = around(x, y, area["width"], area["height"])
+        try:
+            now = self._grab_screen({"left": area["left"] + left, "top": area["top"] + top,
+                                     "width": right - left, "height": bottom - top})
+            frame = self.frame
+            # The button can look different while it is pressed, so also look at it just before the click.
+            before = frame[top:bottom, left:right] if frame is not None else now[:0]
+            return any(on_button(p, x - left, y - top, area["height"]) for p in (now, before))
+        except Exception:           # a missed click must not stop the window
+            traceback.print_exc()
+            return False
+
+    def _grab_screen(self, area):
+        import mss
+        if self.screen is None:
+            self.screen = mss.MSS() if hasattr(mss, "MSS") else mss.mss()
+        return np.ascontiguousarray(np.asarray(self.screen.grab(area))[:, :, :3])
 
     def _show_labels(self, area):
         """Prices on the game itself, while the panel is open and the game is in front."""

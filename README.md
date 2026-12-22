@@ -31,6 +31,8 @@ Drag the window by its title, somewhere that doesn't cover the panel.
 - While the panel is open, the same prices are drawn on the game beside every reward: the whole stack, then one of it.
   Clicks go through them to the game. **Settings** can turn them off.
 - **✕** on a line removes it. **New expedition** clears the list and the table but keeps the names.
+- Clicking **Traverse** on the atlas does the same as **New expedition**, so every new map starts with an empty list.
+  The bottom line of the window says so for a few seconds. This needs the game in English.
 
 The list is saved in `data`, so closing the overlay loses nothing.
 
