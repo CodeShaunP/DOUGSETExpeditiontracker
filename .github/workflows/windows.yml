@@ -29,7 +29,7 @@ jobs:
       - name: Make the installer
         shell: bash
         run: |
-          MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp "/DVersion=$(cat VERSION)" packaging/installer.iss
+          MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp "/DVersion=$(tr -d '\r' < VERSION)" packaging/installer.iss
           ls -l dist
       - run: pyinstaller --noconfirm --paths . --add-data "VERSION;." --distpath probe packaging/update_probe.py
       - name: Install it, use it and update it
