@@ -164,3 +164,35 @@ def test_clicking_short_rows(tmp_path, outline):
             reward = cv2.imread(str(tmp_path / choice["reward"]))
             assert abs(reward.shape[1] - clean[i].reward.shape[1]) < 10
     assert len(t.runes) == 4
+
+
+@pytest.mark.parametrize("second", [0, 3, 5])      # 3 is right beside the first
+@pytest.mark.parametrize("outline", [False, True])
+def test_two_carried_runes(tmp_path, second, outline):
+    """No screenshot of this yet: the spiked frame is copied onto a second rune."""
+    img = REF.copy()
+    move = 60 * (second - 2)
+    for top in (155, 275):
+        frame = REF[top:top + 70, 198:257].copy()
+        glyph = img[top + 19:top + 57, 208 + move:246 + move].copy()
+        img[top:top + 70, 198 + move:257 + move] = frame
+        img[top + 19:top + 57, 208 + move:246 + move] = glyph
+    if outline:
+        img[154:167, 73:802] = (120, 215, 250)
+    t = Tracker(tmp_path)
+    t.detector.search(img)
+    t.scan(img, 1)
+    assert slots(t.rows) == [(6, sorted([2, second]))] * 2
+    carried = t.click(600, 250, 1)["carried"]
+    clean = Detector().search(REF)[0]
+    assert len(carried) == 2
+    for rune, slot in zip(carried, sorted([2, second])):
+        assert similarity(t.runes[rune], clean.tiles[slot].image) > .95
+
+
+def test_partly_covered_spikes_keep_both_runes():
+    d = Detector()
+    old = d.search(REF)
+    for r in old:
+        r.tiles[4].carried = True
+    assert slots(d.scan(REF, old)) == [(6, [2, 4]), (6, [2, 4])]

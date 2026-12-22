@@ -251,7 +251,8 @@ class Detector:
             if new and same_row(new, old):
                 continue
             if new:
-                if len(new.tiles) > len(old.tiles) or (new.carried and len(new.tiles) == len(old.tiles)):
+                if len(new.tiles) > len(old.tiles) or (
+                        len(new.tiles) == len(old.tiles) and new.carried and len(new.carried) >= len(old.carried)):
                     continue        # the new reading is at least as good
                 rows.remove(new)
             rows.append(old)
@@ -259,17 +260,20 @@ class Detector:
 
     @staticmethod
     def _share_slot(rows):
-        """The carried slot is the same for every combination of a Remnant.
+        """The carried slots are the same for every combination of a Remnant.
 
         The gold outline around the combination under the mouse can hide its
-        spikes, so take the slot from the other rows.
+        spikes, so take the slots from the row that shows the most of them.
         """
-        spots = {r.x + i * PITCH for r in rows for i, t in enumerate(r.tiles) if t.carried}
-        if spots and max(spots) - min(spots) <= 6:
+        def columns(row):
+            return [round((row.x + i * PITCH - rows[0].x) / PITCH) for i in range(len(row.tiles))]
+
+        seen = [{c for c, t in zip(columns(r), r.tiles) if t.carried} for r in rows]
+        slots = max(seen, key=len, default=set())
+        if all(s <= slots for s in seen):       # otherwise they disagree: don't guess
             for r in rows:
-                if not r.carried:
-                    for i, t in enumerate(r.tiles):
-                        t.carried = abs(r.x + i * PITCH - min(spots)) <= 6
+                for c, t in zip(columns(r), r.tiles):
+                    t.carried = c in slots
         return rows
 
 
