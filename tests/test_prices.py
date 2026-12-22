@@ -82,6 +82,9 @@ def test_loot_name_is_saved_with_the_choice(tmp_path):
 def test_split_count():
     assert split_count("3x Regal Orb") == (3, "Regal Orb")
     assert split_count("Regal Orb") == (1, "Regal Orb")
+    assert split_count("Runes gain: 1xOlroth's Saga") == (1, "Olroth's Saga")      # as read in the game
+    assert split_count("Runes gain: 3x Regal Orb") == (3, "Regal Orb")
+    assert split_count("gain 2x more: 13x Regal Orb") == (13, "Regal Orb")
 
 
 def test_find_does_not_mix_up_similar_items():
@@ -161,6 +164,27 @@ def test_one_of_a_stack(tmp_path, site):
     worth = p.worth("9x Medved's Saga")
     assert (worth.text, worth.each, worth.unit) == ("1", "0.11", "div")       # both in the unit of the stack
     assert p.worth("1x Unpriced") is None
+
+
+def on_screen(name):
+    """A cropped screenshot on a plain game-sized screen."""
+    panel = cv2.imread(str(Path(__file__).with_name(name)))
+    frame = np.full((1440, 2560, 3), 40, np.uint8)
+    frame[100:100 + panel.shape[0], 100:100 + panel.shape[1]] = panel
+    return frame
+
+
+def test_tooltip_words_before_the_reward(tmp_path, site):
+    p = Prices(tmp_path)
+    p.refresh(1000)
+    frame = on_screen("saga.png")
+    [row] = Detector().search(frame)
+    assert read_line(row.reward) == "1x Olroth's Saga"
+    cv2.rectangle(frame, (150, 183), (430, 226), (20, 20, 20), -1)
+    cv2.putText(frame, "Runes gain:", (200, 213), cv2.FONT_HERSHEY_DUPLEX, .9, (230, 230, 230), 1, cv2.LINE_AA)
+    [row] = Detector().search(frame)
+    text = read_line(row.reward)
+    assert text.startswith("Runes gain") and split_count(text) == (1, "Olroth's Saga")
 
 
 def test_random_uniques_are_ignored(tmp_path, site):

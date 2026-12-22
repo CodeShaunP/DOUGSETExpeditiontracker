@@ -46,8 +46,8 @@ class Worth:
 
 
 def split_count(text):
-    """"3x Regal Orb" is (3, "Regal Orb")."""
-    found = re.match(r"\s*(\d+)\s*[x×]\s*(.+)", text, re.IGNORECASE)
+    """"3x Regal Orb" is (3, "Regal Orb"), also after the words of a tooltip that covers the line's start."""
+    found = re.match(r"(?:.*\D)?(\d+)\s*[x×]\s*(.+)", text, re.IGNORECASE)
     return (int(found[1]), found[2].strip()) if found else (1, text.strip())
 
 
