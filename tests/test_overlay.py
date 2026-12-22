@@ -129,7 +129,7 @@ def test_choices(tmp_path):
     t.rename(first[0], "Test")
     again = Tracker(tmp_path)
     assert again.choices == t.choices and again.names == {first[0]: "Test"}
-    again.remove(0)
+    again.remove(again.choices[0]["id"])
     assert len(again.choices) == 1
     again.reset()
     assert again.choices == [] and not list(tmp_path.glob("reward*")) and again.runes

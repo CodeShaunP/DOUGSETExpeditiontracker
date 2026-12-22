@@ -86,7 +86,7 @@ def window(tmp_path, monkeypatch):
     monkeypatch.setattr(overlay.threading.Thread, "start", lambda self: None)
     game = FakeGame({"left": 30, "top": 20, "width": 2560, "height": 1440})
     t = Tracker(tmp_path)
-    t.choices = [{"carried": [], "reward": "none.png", "loot": ""}]
+    t.choices = [{"id": "a", "carried": [], "reward": "none.png", "loot": ""}]
     try:
         o = overlay.Overlay(t, game)
     except tk.TclError:
