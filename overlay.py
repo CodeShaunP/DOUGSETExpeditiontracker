@@ -406,7 +406,8 @@ class Overlay:
             at, area = self.game.clicked(), self.area
             if at and area:
                 x, y = at[0] - area["left"], at[1] - area["top"]
-                choice = self.tracker.click(x, y)
+                now = time.monotonic()
+                choice = self.tracker.click(x, y, now, self.map.follower.elsewhere(now))
                 if choice:
                     self.map.picked.append(choice["id"])
                 elif self._traverses(x, y, area):

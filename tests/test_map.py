@@ -101,6 +101,22 @@ def test_mark_stays_on_its_remnant():
         assert p.error("a") < 1.5
 
 
+def test_elsewhere():
+    p = Player()
+    p.walk((440, 440), FIRST)
+    assert p.f.elsewhere(p.clock) == set()
+    p.f.pick("a", p.clock)
+    assert p.f.elsewhere(p.clock) == set()
+    p.walk((498, 464))                      # beside the second remnant
+    assert p.f.elsewhere(p.clock) == {"a"}
+    p.see(still=True)
+    opened = p.clock
+    assert p.f.elsewhere(opened + 60) == {"a"}      # the panel can stay open for long
+    p.walk(FIRST)
+    assert p.f.elsewhere(p.clock) == set()
+    assert p.f.elsewhere(p.clock + 60) == set()     # not known any more
+
+
 def test_closed_map_shows_nothing_and_comes_back():
     p = Player()
     p.walk((440, 440), FIRST)

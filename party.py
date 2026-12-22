@@ -155,6 +155,9 @@ class Party:
             pick["loot"] = choice["loot"][:100]
         if choice.get("remnant"):
             pick["remnant"] = choice["remnant"]
+        for key in ("slots", "elsewhere"):
+            if choice.get(key):
+                pick[key] = choice[key][:100]
         if choice.get("spot"):
             pick["spot"] = choice["spot"]
         return pick

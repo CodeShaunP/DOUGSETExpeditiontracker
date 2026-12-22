@@ -21,8 +21,8 @@ is installed until you click it. **Settings** has **Check for updates**. An upda
 ## Use
 
 - Open a Remnant and click a combination. Its carried rune is added with a picture of the reward.
-- Click another combination in the same panel to change the choice. This also works if you close the panel and
-  reopen it within a minute.
+- Click another combination in the same panel to change the choice. This also works if you
+  come back to the Remnant later: it is known by its runes, and by its place while the map is followed.
 - Runes the tracker knows are named automatically. For any other, click **Name this rune** once; the name is
   remembered. Click a name to change it. Only runes without a name are shown as a picture.
 - The table beside the list shows the runes you still **need** on the left and the ones you **have**, carried in this

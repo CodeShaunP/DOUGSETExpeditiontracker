@@ -233,7 +233,7 @@ def test_no_pictures_or_files_are_sent(tmp_path):
     t.scan(REF, 1)
     t.click(*UPPER, 1)
     pick = p.pending[0]["pick"]
-    assert set(pick) == {"id", "carried", "remnant"} and pick["carried"] == ["Bloodletting"]
+    assert set(pick) == {"id", "carried", "remnant", "slots"} and pick["slots"] == [2] and pick["carried"] == ["Bloodletting"]
     assert pick["remnant"][0] == ["Rage", "Vision", "Bloodletting", "Moon", "Time", "Wisdom"]
     assert len(json.dumps(p.pending[0])) < 1000
 
@@ -293,3 +293,14 @@ def test_places_on_the_map_reach_everyone(players):
     friend.pick(REF, UPPER)                 # the friend picks there too, so takes over the place
     until(lambda: all([c.get("spot") for c in p.t.choices] == ["eJxj"] for p in everyone))
     assert friend.t.choices[0]["reward"]
+
+
+def test_equal_remnants_at_other_places(players):
+    host, friend = together(players, 2)
+    first = host.pick(REF, UPPER)
+    until(lambda: len(friend.t.choices) == 1)
+    friend.open(REF)
+    second = friend.t.click(*UPPER, friend.clock, {first["id"]})
+    until(lambda: not friend.p.pending)
+    assert [c["id"] for c in friend.t.choices] == [first["id"], second["id"]]
+    same([host], friend.runes)
