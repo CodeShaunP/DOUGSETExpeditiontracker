@@ -6,9 +6,8 @@ import time
 from collections import Counter
 from pathlib import Path
 
-import cv2
-
 from detector import SAME_RUNE, Detector, same_picture, same_row, similarity
+from pictures import read_picture, save_picture
 from reader import read_line
 from runelist import GROUPS, listed
 
@@ -18,7 +17,7 @@ KNOWN = Path(__file__).parent / "assets" / "runes"     # one picture per rune, n
 
 
 def load_known(folder=KNOWN):
-    return {p.stem: cv2.imread(str(p)) for p in sorted(Path(folder).glob("*.png"))}
+    return {p.stem: read_picture(p) for p in sorted(Path(folder).glob("*.png"))}
 
 
 def closest(runes, image):
@@ -50,7 +49,7 @@ class Tracker:
                 state.replace(state.with_suffix(".broken.json"))
         for choice in self.choices:         # saved before choices had one
             choice.setdefault("id", secrets.token_hex(8))
-        self.runes = {p.stem: cv2.imread(str(p)) for p in self.images.glob("rune*.png")}
+        self.runes = {p.stem: read_picture(p) for p in self.images.glob("rune*.png")}
         self.known = load_known()
         self._recognized = {k: closest(self.known, v) for k, v in self.runes.items()}
 
@@ -103,7 +102,7 @@ class Tracker:
         with self.lock:
             todo = [c for c in self.choices if "loot" not in c and c["reward"]]
         for choice in todo:
-            image = cv2.imread(str(self.folder / choice["reward"]))
+            image = read_picture(self.folder / choice["reward"])
             loot = "" if image is None else read_line(image)
             with self.lock:
                 choice["loot"] = loot
@@ -127,12 +126,12 @@ class Tracker:
         rune = f"rune{max((int(k[4:]) for k in self.runes), default=0) + 1:03d}"
         self.runes[rune] = image
         self._recognized[rune] = closest(self.known, image)
-        cv2.imwrite(str(self.images / f"{rune}.png"), image)
+        save_picture(self.images / f"{rune}.png", image)
         return rune
 
     def _save_reward(self, image):
         name = f"reward{time.time_ns()}.png"
-        cv2.imwrite(str(self.folder / name), image)
+        save_picture(self.folder / name, image)
         return name
 
     def _forget(self, choice):
