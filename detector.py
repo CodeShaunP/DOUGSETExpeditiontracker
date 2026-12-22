@@ -10,6 +10,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from pictures import read_picture
+
 TILE = 50            # tile width in normalised pixels
 PITCH = 60           # tile to tile
 ROW_PITCH = 120      # row to row, with the reward below the runes
@@ -23,7 +25,7 @@ LOCK_SCORE = 0.8     # needed before trusting a newly found size
 SAME_RUNE = 0.75     # same rune scores ~0.99, different runes below 0.4
 GUESS = 50 / 1440    # expected tile width / window height; other sizes are searched
 
-_TEMPLATE = cv2.imread(str(Path(__file__).parent / "assets" / "spikes.png"), cv2.IMREAD_GRAYSCALE)
+_TEMPLATE = read_picture(Path(__file__).parent / "assets" / "spikes.png", cv2.IMREAD_GRAYSCALE)
 _HALF = cv2.resize(_TEMPLATE, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)
 
 

@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 
 from detector import ROW_RIGHT
+from pictures import read_picture
 
 STRIP, GREEN = "#16181d", "#5dfc76"
 CLEAR = "#010203"            # this color becomes see-through
@@ -16,10 +17,7 @@ AWAY = "+-20000+-20000"
 
 def currency_picture(master, file, size, back):
     """The picture in `file` on the color `back`, or None if there isn't one."""
-    try:
-        image = cv2.imdecode(np.fromfile(file, np.uint8), cv2.IMREAD_UNCHANGED)
-    except (OSError, cv2.error):
-        return None
+    image = read_picture(file, cv2.IMREAD_UNCHANGED)
     if image is None or image.ndim != 3:
         return None
     image = cv2.resize(image, (size, size), interpolation=cv2.INTER_AREA)
