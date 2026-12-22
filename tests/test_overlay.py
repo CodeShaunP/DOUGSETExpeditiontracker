@@ -251,3 +251,20 @@ def test_learning_a_row(tmp_path):
         with pytest.raises(ValueError):
             learn(NAMED, wrong, tmp_path)
     assert sorted(p.stem for p in tmp_path.glob("*.png")) == sorted(NAMES)
+
+
+@pytest.mark.parametrize("scale,size", [(1, (1440, 2560)), (.75, (1080, 1920)), (1.5, (2160, 3840))])
+def test_carried_runes_are_named(tmp_path, scale, size):
+    """Real spiked frames on the first and fifth rune; the first also has blue corners."""
+    row = cv2.imread(str(Path(__file__).with_name("six.png")))[6:72, :376]
+    panel = SHORT.copy()
+    panel[145:211, 65:65 + row.shape[1]] = row
+    frame = screen(scale, size, panel=panel)
+    t = Tracker(tmp_path)
+    t.detector.search(frame)
+    t.scan(frame, 1)
+    assert slots(t.rows)[0] == (6, [0, 4])
+    assert [closest(t.known, r.image) for r in t.rows[0].tiles] == [
+        "Celestial", "Soul", "Bloodletting", "Rage", "Sky", "Tempest"]
+    carried = t.click(100 + 500 * scale, 60 + 180 * scale, 1)["carried"]
+    assert [t.name(r) for r in carried] == ["Celestial", "Sky"]
