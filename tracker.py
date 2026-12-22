@@ -7,7 +7,7 @@ from pathlib import Path
 
 import cv2
 
-from detector import SAME_RUNE, Detector, same_row, similarity
+from detector import SAME_RUNE, Detector, same_picture, same_row, similarity
 from reader import read_line
 from runelist import GROUPS, listed
 
@@ -54,6 +54,10 @@ class Tracker:
         now = time.monotonic() if now is None else now
         rows = self.detector.scan(frame, self.rows)
         with self.lock:
+            for row in rows:        # what was read before is still true for an unchanged row
+                old = next((o for o in self.rows if abs(o.y - row.y) <= 6 and same_row(o, row)), None)
+                if old and not row.read:
+                    row.loot, row.read = old.loot, old.read and same_picture(old.reward, row.reward)
             if rows:
                 if not self._last_seen or now - self._last_seen > CLOSED_SECONDS:
                     self._panel += 1
@@ -79,6 +83,12 @@ class Tracker:
 
     def read_loot(self):
         """Reads the loot names that are still only pictures. Slow, so not done in click()."""
+        with self.lock:
+            rows = [r for r in self.rows if not r.read]
+        for row in rows:
+            loot = read_line(row.reward)
+            with self.lock:
+                row.loot, row.read = loot, True
         with self.lock:
             todo = [c for c in self.choices if "loot" not in c]
         for choice in todo:

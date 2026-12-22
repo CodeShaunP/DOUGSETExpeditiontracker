@@ -7,12 +7,14 @@ import json
 import re
 import time
 import unicodedata
+from dataclasses import dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
 
 import requests
 
 API = "https://poe.ninja/poe2/api/economy/"
+ICONS = "https://assets.poe.ninja/"
 HEADERS = {"User-Agent": "expedition-loot-overlay/1.0"}
 TYPES = ["Currency", "Runes", "Expedition", "Verisium", "Ritual", "Fragments", "Abyss", "UncutGems",
          "LineageSupportGems", "Essences", "SoulCores", "Idols", "Delirium", "Breach", "Forgemarks"]
@@ -24,6 +26,21 @@ SAME_WORD = 0.76      # Bear and Boar score 0.75
 
 class NoPrices(Exception):
     """poe.ninja answered, but has nothing for this league."""
+
+
+@dataclass
+class Worth:
+    total: float
+    count: int
+    unit: str       # "div" or "ex"
+
+    @property
+    def text(self):
+        return _short(self.total)
+
+    @property
+    def each(self):
+        return _short(self.total / self.count)
 
 
 def split_count(text):
@@ -64,11 +81,16 @@ def _short(value):
     return f"{value:.1f}".removesuffix(".0") if value >= 1 else f"{value:.2g}" if value >= .01 else "<0.01"
 
 
+def is_random(text):
+    """"Unique Sword" can be any unique sword, so it has no price of its own."""
+    return "unique" in _words(split_count(text)[1])
+
+
 class Prices:
     def __init__(self, folder):
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
-        self.league = self._load("settings.json").get("league") or DEFAULT_LEAGUE
+        self.settings = {"league": DEFAULT_LEAGUE, "on_screen": True, **self._load("settings.json")}
         cache = self._load("prices.json")
         self.leagues = cache.get("leagues") or [DEFAULT_LEAGUE]
         self._cache = cache.get("prices") or {}      # league: {"time", "types": {type: overview}}
@@ -87,10 +109,17 @@ class Prices:
         temp.write_text(json.dumps(data), "utf-8")
         temp.replace(self.folder / name)
 
+    @property
+    def league(self):
+        return self.settings["league"]
+
     def choose(self, league):
-        self.league = league
         self.error, self._failures, self._retry_at = None, 0, 0
-        self._store("settings.json", {"league": league})
+        self.set("league", league)
+
+    def set(self, name, value):
+        self.settings[name] = value
+        self._store("settings.json", self.settings)
 
     def updated(self):
         """When the chosen league's prices were fetched, or None."""
@@ -129,7 +158,8 @@ class Prices:
             self.leagues = [entry["id"] for entry in answer.json()]
             types = {}
             for kind in TYPES:
-                etag = old.get(kind, {}).get("etag")
+                known = old.get(kind, {})
+                etag = known.get("etag") if "icons" in known else None
                 answer = get("exchange/current/overview", params={"league": league, "type": kind},
                              headers={"If-None-Match": etag} if etag else {})
                 if answer.status_code == 304:
@@ -141,6 +171,25 @@ class Prices:
             raise NoPrices(f"poe.ninja has no prices for {league}")
         self._cache[league] = {"time": now, "types": types}
         self._store("prices.json", {"leagues": self.leagues, "prices": self._cache})
+        self._fetch_icons(types)
+
+    def icon(self, unit):
+        """File with the picture of a currency. It may not be there (yet)."""
+        return self.folder / f"icon-{unit}.webp"
+
+    def _fetch_icons(self, types):
+        """Gets the two currency pictures, once. Prices work without them."""
+        urls = next((t["icons"] for t in types.values() if t.get("icons")), {})
+        for unit, currency in (("div", "divine"), ("ex", "exalted")):
+            url = urls.get(currency) or ""
+            if self.icon(unit).exists() or not url.startswith(ICONS):
+                continue
+            try:
+                answer = requests.get(url, headers=HEADERS, timeout=15)
+                answer.raise_for_status()
+                self.icon(unit).write_bytes(answer.content)
+            except (requests.RequestException, OSError):
+                pass
 
     @staticmethod
     def _overview(data):
@@ -149,19 +198,30 @@ class Prices:
         core = data["core"]
         return {"items": {names[line["id"]]: line["primaryValue"] for line in data["lines"]
                           if line["id"] in names and line.get("primaryValue")},
-                "rates": {**core["rates"], core["primary"]: 1}}
+                "rates": {**core["rates"], core["primary"]: 1},
+                "icons": {item["id"]: item.get("image") for item in core.get("items", [])}}
 
-    def price(self, text):
-        """What to show beside loot like "3x Regal Orb": the worth of all three together."""
-        types = self._cache.get(self.league, {}).get("types")
-        if not types:
-            return "no prices yet"
+    def worth(self, text):
+        """The Worth of loot like "3x Regal Orb", or None if it has no price."""
+        if is_random(text):
+            return None
+        types = self._cache.get(self.league, {}).get("types", {})
         count, name = split_count(text)
         where = {item: overview for overview in types.values() for item in overview["items"]}
         item = find(name, where)
-        if item is None:
-            return "no price"
+        if item is None or not count:
+            return None
         value, rates = count * where[item]["items"][item], where[item]["rates"]
-        if value * rates.get("divine", 0) >= 1 or "exalted" not in rates:
-            return f"{_short(value * rates['divine'])} div" if "divine" in rates else "no price"
-        return f"{_short(value * rates['exalted'])} ex"
+        for currency, unit in (("divine", "div"), ("exalted", "ex")):
+            if currency in rates and (value * rates[currency] >= 1 or unit == "ex"):
+                return Worth(value * rates[currency], count, unit)
+        return None
+
+    def price(self, text):
+        """What to show beside loot in the list."""
+        if is_random(text):
+            return ""
+        if not self.updated():
+            return "no prices yet"
+        worth = self.worth(text)
+        return f"{worth.text} {worth.unit}" if worth else "no price"

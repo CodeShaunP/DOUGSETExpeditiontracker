@@ -5,7 +5,9 @@ from functools import cache
 @cache
 def _engine():
     from rapidocr import RapidOCR       # takes a moment to load, and only loot needs it
-    return RapidOCR(params={"Global.log_level": "error"})
+    return RapidOCR(params={
+        "Global.log_level": "error",
+        "EngineConfig.onnxruntime.intra_op_num_threads": 1})      # leave the processor to the game
 
 
 def read_line(image):

@@ -40,6 +40,13 @@ class Row:
     tiles: list
     reward: np.ndarray   # picture of the reward text
     short: bool = False  # the reward is beside the runes
+    loot: str | None = None     # the reward as text, once read
+    read: bool = False   # `loot` belongs to this very picture
+
+    @property
+    def reward_middle(self):
+        """Height of the middle of the reward text."""
+        return self.y + (25 if self.short else 79)
 
     def contains(self, x, y):
         bottom = SHORT_BOTTOM if self.short else ROW_BOTTOM
@@ -62,6 +69,11 @@ def same_row(a, b):
     return len(a.tiles) == len(b.tiles) and all(
         s.carried == t.carried and similarity(s.image, t.image) >= SAME_RUNE
         for s, t in zip(a.tiles, b.tiles))
+
+
+def same_picture(a, b):
+    """The same reward text, unchanged: nothing moved over it."""
+    return a.shape == b.shape and float(cv2.absdiff(a, b).mean()) < 6
 
 
 def _interior(img, x, y):

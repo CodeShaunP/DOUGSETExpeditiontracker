@@ -25,7 +25,9 @@ Drag the window by its title, somewhere that doesn't cover the panel.
   their order are in `runelist.py`.
 - Beside each loot is its price on [poe.ninja](https://poe.ninja/poe2/economy), for the whole stack: in divine orbs from
   1 divine up, else in exalted orbs. Choose the league under **Settings**. "no price" means poe.ninja doesn't list the
-  item in that league; unique items are not looked up.
+  item in that league. Random rewards like "Unique Sword" get no price.
+- While the panel is open, the same prices are drawn on the game beside every reward: the whole stack, then one of it.
+  Clicks go through them to the game. **Settings** can turn them off.
 - **✕** on a line removes it. **New expedition** clears the list and the table but keeps the names.
 
 The list is saved in `data`, so closing the overlay loses nothing.

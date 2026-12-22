@@ -12,6 +12,7 @@ from tkinter import simpledialog, ttk
 import cv2
 import numpy as np
 
+from labels import Labels
 from prices import Prices
 from runelist import PURPLE
 from tracker import Tracker, closest
@@ -77,20 +78,23 @@ class Game:
             return None        # on the overlay or another window
         return p.x, p.y
 
-    def keep_focus(self, tk_window):
-        """Clicking the overlay should not take focus from the game."""
+    def keep_focus(self, tk_window, click_through=False):
+        """The window never takes focus from the game. With `click_through`, clicks go to the game too."""
         hwnd = self.u.GetAncestor(self.w.HWND(tk_window.winfo_id()), 2)
         get, put = self.u.GetWindowLongPtrW, self.u.SetWindowLongPtrW
         get.argtypes, get.restype = [self.w.HWND, self.c.c_int], self.c.c_ssize_t
         put.argtypes, put.restype = [self.w.HWND, self.c.c_int, self.c.c_ssize_t], self.c.c_ssize_t
-        put(hwnd, -20, get(hwnd, -20) | 0x08000000 | 0x80)     # NOACTIVATE, TOOLWINDOW
+        style = 0x08000000 | 0x80                       # NOACTIVATE, TOOLWINDOW
+        if click_through:
+            style |= 0x80000 | 0x20                     # LAYERED, TRANSPARENT
+        put(hwnd, -20, get(hwnd, -20) | style)
 
 
 class Overlay:
     def __init__(self, tracker, game=None):
         self.tracker, self.game = tracker, game
         self.prices = Prices(tracker.folder)
-        self.settings = None
+        self.settings = self._shown = None
         self.area = None
         self.error = self.loot_error = None
         self.root = root = tk.Tk()
@@ -126,6 +130,8 @@ class Overlay:
         root.update_idletasks()
         if game:
             game.keep_focus(root)
+            self.labels = Labels(root, self.prices.icon)
+            game.keep_focus(self.labels.window, click_through=True)
             threading.Thread(target=self._scan_loop, daemon=True).start()
         threading.Thread(target=self._loot_loop, daemon=True).start()
         threading.Thread(target=self._price_loop, daemon=True).start()
@@ -212,6 +218,12 @@ class Overlay:
             self.prices.choose(league.get())
             self.tracker.changed = True
 
+        on_screen = tk.BooleanVar(window, self.prices.settings["on_screen"])
+        tk.Checkbutton(window, text="Show prices on the game screen", variable=on_screen, bg=BG, fg=FG,
+                       activebackground=BG, activeforeground=FG, selectcolor=PANEL, font=("Segoe UI", 10),
+                       command=lambda: self.prices.set("on_screen", on_screen.get())
+                       ).pack(anchor="w", pady=(8, 0))
+
         def show_age():
             updated = self.prices.updated()
             when.config(text=self.prices.error or (
@@ -231,6 +243,7 @@ class Overlay:
             at, area = self.game.clicked(), self.area
             if at and area:
                 self.tracker.click(at[0] - area["left"], at[1] - area["top"])
+            self._show_labels(area)
         if self.tracker.changed:
             self.tracker.changed = False
             self._draw()
@@ -242,6 +255,19 @@ class Overlay:
         if self.status["text"] != text:
             self.status.config(text=text)
         self.root.after(15, self._tick)
+
+    def _show_labels(self, area):
+        """Prices on the game itself, while the panel is open and the game is in front."""
+        with self.tracker.lock:
+            rows, scale = self.tracker.rows, self.tracker.detector.scale
+            found = [(r.x, r.reward_middle, r.loot) for r in rows if r.loot]
+        if not area or not self.prices.settings["on_screen"]:
+            found = []
+        key = (found, scale, area, self.prices.league, self.prices.updated())
+        if key != self._shown:          # drawing costs time, and this runs all the time
+            self._shown = key
+            priced = [(x, y, self.prices.worth(loot)) for x, y, loot in found]
+            self.labels.show([p for p in priced if p[2]], area, scale)
 
     def _draw(self):
         for w in self.body.winfo_children():
@@ -275,7 +301,7 @@ class Overlay:
             loot.pack(anchor="w")
             self._picture(loot, cv2.imread(str(t.folder / choice["reward"])), 20).pack(side="left")
             price = self.prices.price(choice["loot"]) if "loot" in choice else "…"
-            tk.Label(loot, text=price, bg=BG, fg=GOLD if price[0].isdigit() or price[0] == "<" else DIM,
+            tk.Label(loot, text=price, bg=BG, fg=GOLD if price[:1].isdigit() or price[:1] == "<" else DIM,
                      font=("Segoe UI", 10, "bold")).pack(side="left", padx=(8, 0))
             info.pack(side="left", padx=6)
 

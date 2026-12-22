@@ -1,3 +1,7 @@
+from pathlib import Path
+
+import cv2
+import numpy as np
 import pytest
 import requests
 
@@ -9,7 +13,9 @@ from reader import read_line
 from tracker import Tracker
 
 # Shaped like poe.ninja's answers: some leagues are priced in divine orbs, others in exalted orbs.
-CORE = {"primary": "divine", "secondary": "chaos", "rates": {"chaos": 27.59, "exalted": 302.7}}
+ICON = "https://assets.poe.ninja/divine.webp"
+CORE = {"items": [{"id": "divine", "image": ICON}, {"id": "exalted", "image": "https://example.com/x.webp"}],
+        "primary": "divine", "secondary": "chaos", "rates": {"chaos": 27.59, "exalted": 302.7}}
 STANDARD = {"primary": "exalted", "secondary": "chaos", "rates": {"chaos": 0.67, "divine": 0.05}}
 ITEMS = {"Currency": {"Divine Orb": 1, "Exalted Orb": 0.0033, "Regal Orb": 0.00233, "Hinekora's Lock": 536.2},
          "Expedition": {"Thaumaturgic Flux (Level 16)": 0.00296, "Thaumaturgic Flux (Level 18)": 0.00492},
@@ -21,7 +27,15 @@ class Site:
 
     def __init__(self, monkeypatch):
         self.asked, self.down, self.core = [], False, CORE
+        self.icons = []
         monkeypatch.setattr(prices.requests.Session, "get", self.get)
+        monkeypatch.setattr(prices.requests, "get", self.get_icon)
+
+    def get_icon(self, url, headers=None, timeout=None):
+        self.icons.append(url)
+        answer = requests.Response()
+        answer.status_code, answer._content = 200, b"picture"
+        return answer
 
     def get(self, url, params=None, headers=None, timeout=None):
         self.asked.append((url, params, headers))
@@ -137,3 +151,51 @@ def test_league_choice_is_kept(tmp_path, site):
     p.choose("Gone")
     p.refresh(1002)
     assert p.error == "poe.ninja has no prices for Gone"
+
+
+def test_one_of_a_stack(tmp_path, site):
+    p = Prices(tmp_path)
+    p.refresh(1000)
+    worth = p.worth("3x Exalted Orb")
+    assert (worth.text, worth.each, worth.unit) == ("3", "1", "ex")
+    worth = p.worth("9x Medved's Saga")
+    assert (worth.text, worth.each, worth.unit) == ("1", "0.11", "div")       # both in the unit of the stack
+    assert p.worth("1x Unpriced") is None
+
+
+def test_random_uniques_are_ignored(tmp_path, site):
+    panel = cv2.imread(str(Path(__file__).with_name("unique.png")))
+    frame = np.full((1440, 2560, 3), 40, np.uint8)
+    frame[60:60 + panel.shape[0], 100:100 + panel.shape[1]] = panel
+    read = [read_line(r.reward) for r in Detector().search(frame)]
+    assert read == ["Unique Sword", "Unique Two Hand Mace"]
+    p = Prices(tmp_path)
+    p.refresh(1000)
+    for text in [*read, "1x UNIQUE Something New"]:         # the word decides, whatever the item
+        assert p.worth(text) is None and p.price(text) == ""
+
+
+def test_currency_pictures_are_fetched_once_from_poe_ninja_only(tmp_path, site):
+    p = Prices(tmp_path)
+    p.refresh(1000)
+    p.refresh(5000)
+    assert site.icons == [ICON]
+    assert p.icon("div").read_bytes() == b"picture" and not p.icon("ex").exists()
+
+
+def test_every_open_row_is_read_once(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr("tracker.read_line", lambda image: calls.append(1) or f"loot {len(calls)}")
+    t = Tracker(tmp_path)
+    t.detector.search(REF)
+    t.scan(REF, 1)
+    t.read_loot()
+    t.scan(REF, 1.2)
+    t.read_loot()
+    assert [r.loot for r in t.rows] == ["loot 1", "loot 2"] and len(calls) == 2
+    covered = REF.copy()
+    covered[215:265, 650:790] = 15                      # a tooltip over the first reward
+    t.scan(covered, 1.4)
+    assert [r.loot for r in t.rows] == ["loot 1", "loot 2"] and [r.read for r in t.rows] == [False, True]
+    t.scan(np.zeros_like(REF), 3)
+    assert t.rows == []
