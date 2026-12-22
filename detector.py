@@ -120,7 +120,7 @@ class Detector:
     def _read(self, frame, ratio, previous):
         self.scale = TILE / (ratio * frame.shape[0])
         img = self._resize(frame, self.scale)
-        return self._merge(img, self._rows(img, self._anchors(img)), previous)
+        return self._share_slot(self._merge(img, self._rows(img, self._anchors(img)), previous))
 
     def search(self, frame):
         """Scan every size now, for a single still image."""
@@ -241,11 +241,26 @@ class Detector:
             if new and same_row(new, old):
                 continue
             if new:
-                if len(new.tiles) > len(old.tiles):
-                    continue
+                if len(new.tiles) > len(old.tiles) or (new.carried and len(new.tiles) == len(old.tiles)):
+                    continue        # the new reading is at least as good
                 rows.remove(new)
             rows.append(old)
         return sorted(rows, key=lambda r: r.y)
+
+    @staticmethod
+    def _share_slot(rows):
+        """The carried slot is the same for every combination of a Remnant.
+
+        The gold outline around the combination under the mouse can hide its
+        spikes, so take the slot from the other rows.
+        """
+        spots = {r.x + i * PITCH for r in rows for i, t in enumerate(r.tiles) if t.carried}
+        if spots and max(spots) - min(spots) <= 6:
+            for r in rows:
+                if not r.carried:
+                    for i, t in enumerate(r.tiles):
+                        t.carried = abs(r.x + i * PITCH - min(spots)) <= 6
+        return rows
 
 
 def _reward(img, x, y):

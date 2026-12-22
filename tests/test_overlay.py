@@ -53,10 +53,45 @@ def test_nothing_without_panel():
     assert Detector().search(frame) == []
 
 
-def test_gold_frame_without_spikes_is_not_carried():
+def hovered(top=164):
+    """The game's gold outline around one row, hiding its spikes."""
+    img = REF.copy()
+    img[top - 10:top + 3, 73:802] = (120, 215, 250)
+    return img
+
+
+def test_gold_frame_without_spikes_is_not_an_anchor():
     img = REF.copy()
     img[150:164, 190:265] = img[150:164, 270:345]
-    assert slots(Detector().search(img)) == [(6, []), (6, [2])]
+    assert [(x, y) for _, x, y in Detector._anchors(img)] == [(202, 288)]
+
+
+@pytest.mark.parametrize("top,y,row", [(164, 250, 0), (284, 360, 1)])
+def test_outline_hides_spikes(tmp_path, top, y, row):
+    img = hovered(top)
+    assert len(Detector._anchors(img)) == 1
+    t = Tracker(tmp_path)
+    t.detector.search(img)
+    t.scan(img, 1)          # never seen without the outline
+    carried = t.click(600, y, 1)["carried"]
+    assert len(carried) == 1
+    assert similarity(t.runes[carried[0]], Detector().search(REF)[row].tiles[2].image) > .95
+
+
+def test_rows_that_disagree_are_left_alone():
+    a, b = Detector().search(REF)
+    a.tiles[2].carried, a.tiles[3].carried = False, True
+    spare = Detector().search(REF)[0]
+    spare.tiles[2].carried = False
+    assert slots(Detector._share_slot([a, b, spare])) == [(6, [3]), (6, [2]), (6, [])]
+
+
+def test_missed_spikes_are_picked_up_later():
+    d = Detector()
+    old = d.search(REF)
+    for r in old:
+        r.tiles[2].carried = False
+    assert slots(d.scan(REF, old)) == [(6, [2]), (6, [2])]
 
 
 def test_tooltip_over_the_spiked_rune(tmp_path):

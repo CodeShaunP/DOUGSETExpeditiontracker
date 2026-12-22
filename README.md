@@ -26,6 +26,8 @@ The list is saved in `data`, so closing the overlay loses nothing.
 ## Good to know
 
 - It only takes screenshots and notices left clicks. It never sends input to the game or reads its memory.
+- The gold outline around the combination under the mouse can hide its spikes. The carried slot is the same for every
+  combination of a Remnant, so it is then taken from the other rows.
 - Any click inside a combination's box counts as choosing it.
 - The first time you open the panel at an unusual resolution it can take several seconds to find the size.
   The bottom line of the window says when it is reading combinations.
