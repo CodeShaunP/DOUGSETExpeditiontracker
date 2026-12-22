@@ -1,2 +1,40 @@
 # DOUGSETExpeditiontracker
-track runes in Expedition for POE2
+
+Track runes in Expedition for POE2.
+
+A small always-on-top window for Path of Exile 2 (Windows). It reads the **Runeshape Combinations** panel, and when
+you click a combination it lists the rune with the spikes on top: the one that carries on to the next Remnant.
+
+## Start
+
+1. Install Python 3.10 or newer from [python.org](https://www.python.org/downloads/).
+2. Set the game to **Windowed Fullscreen**. Nothing can draw over exclusive fullscreen.
+3. Double-click `run.bat`. The first start downloads what it needs.
+
+Drag the window by its title, somewhere that doesn't cover the panel.
+
+## Use
+
+- Open a Remnant and click a combination. Its carried rune is added with a picture of the reward.
+- Click another combination in the same panel to change the choice. This also works if you close the panel and
+  reopen it within a minute.
+- Click **Name this rune** once per rune; the name is remembered.
+- **✕** on a line removes it. **New expedition** clears the list but keeps the names.
+
+The list is saved in `data`, so closing the overlay loses nothing.
+
+## Good to know
+
+- It only takes screenshots and notices left clicks. It never sends input to the game or reads its memory.
+- Any click inside a combination's box counts as choosing it.
+- The first time you open the panel at an unusual resolution it can take several seconds to find the size.
+  The bottom line of the window says when it is reading combinations.
+- HDR can wash out the colors in screenshots. If nothing is found, try with HDR off.
+- If the game runs as administrator, run `run.bat` as administrator too, or it won't see your clicks.
+
+To check a saved screenshot without the game: `run.bat --image screenshot.png --data test-data`
+
+## Tests
+
+    pip install -r requirements.txt pytest
+    python -m pytest tests

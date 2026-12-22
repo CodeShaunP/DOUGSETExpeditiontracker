@@ -1,0 +1,98 @@
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parents[1]))
+from detector import Detector, similarity
+from tracker import Tracker
+
+REF = cv2.imread(str(Path(__file__).with_name("reference.png")))
+
+
+def screen(scale=1.0, size=(1440, 2560), at=(100, 60), panel=REF):
+    """The panel pasted on a noisy game-sized screen."""
+    rng = np.random.default_rng(1)
+    noise = rng.integers(0, 256, (size[0] // 8, size[1] // 8, 3), np.uint8)
+    out = cv2.resize(noise, size[::-1], interpolation=cv2.INTER_CUBIC)
+    p = cv2.resize(panel, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)
+    h, w = min(p.shape[0], size[0] - at[1]), min(p.shape[1], size[1] - at[0])
+    out[at[1]:at[1] + h, at[0]:at[0] + w] = p[:h, :w]
+    return out
+
+
+def slots(rows):
+    return [(len(r.tiles), [i for i, t in enumerate(r.tiles) if t.carried]) for r in rows]
+
+
+@pytest.mark.parametrize("scale,size", [
+    (1, (1440, 2560)), (.75, (1080, 1920)), (1.5, (2160, 3840)), (1, (1440, 3440)),
+    (.83, (1440, 2560)), (1.17, (1440, 2560)), (.75, (1440, 2560))])
+def test_reads_rows_at_any_size(scale, size):
+    assert slots(Detector().search(screen(scale, size))) == [(6, [2]), (6, [2])]
+
+
+def test_recovers_from_a_wrong_size():
+    d = Detector()
+    d.ratio = 0.07
+    for _ in range(130):
+        rows = d.scan(REF)
+    assert slots(rows) == [(6, [2]), (6, [2])]
+
+
+def test_same_rune_with_and_without_spikes():
+    a, b = Detector().search(REF)
+    assert similarity(a.tiles[2].image, b.tiles[5].image) > .95
+    assert similarity(a.tiles[2].image, b.tiles[2].image) < .5
+
+
+def test_nothing_without_panel():
+    frame = screen(panel=REF[450:])
+    assert Detector().search(frame) == []
+
+
+def test_gold_frame_without_spikes_is_not_carried():
+    img = REF.copy()
+    img[150:164, 190:265] = img[150:164, 270:345]
+    assert slots(Detector().search(img)) == [(6, []), (6, [2])]
+
+
+def test_tooltip_over_the_spiked_rune(tmp_path):
+    t = Tracker(tmp_path)
+    t.detector.search(REF)
+    t.scan(REF, 1)
+    covered = REF.copy()
+    covered[140:225, 190:330] = 15
+    for i in range(20):
+        t.scan(covered, 1.2 + i / 5)
+    t.click(100, 250, 6)
+    assert similarity(t.runes[t.choices[0]["carried"][0]], Detector().search(REF)[0].tiles[2].image) > .95
+
+
+def test_choices(tmp_path):
+    t = Tracker(tmp_path)
+    t.detector.search(REF)
+    blank = np.zeros_like(REF)
+    t.scan(REF, 1)
+    assert t.click(400, 700, 1) is None
+    first = t.click(600, 250, 1)["carried"]
+    second = t.click(600, 360, 2)["carried"]         # changed mind, same panel
+    assert first != second and len(t.choices) == 1
+    t.scan(blank, 3)
+    assert t.click(600, 250, 3) is None              # panel closed
+    t.scan(REF, 10)
+    t.click(600, 250, 10)                            # reopened soon: still a change
+    assert [c["carried"] for c in t.choices] == [first]
+    t.scan(blank, 11)
+    t.scan(REF, 200)
+    t.click(600, 250, 200)                           # next remnant
+    assert [c["carried"] for c in t.choices] == [first, first]
+    t.rename(first[0], "Test")
+    again = Tracker(tmp_path)
+    assert again.choices == t.choices and again.names == {first[0]: "Test"}
+    again.remove(0)
+    assert len(again.choices) == 1
+    again.reset()
+    assert again.choices == [] and not list(tmp_path.glob("reward*")) and again.runes
