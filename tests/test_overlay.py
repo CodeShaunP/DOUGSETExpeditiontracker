@@ -305,3 +305,33 @@ def test_every_rune_in_the_screenshots_has_a_name():
         ["Earth", "Cyclonic", "Cold", "Life"],
         ["Earth", "Electrocuting", "Cold", "Volcanic"],
         ["Earth", "Ward", "Stone"]]
+
+
+def soul_panel():
+    """Shaun's row where Soul stayed unnamed: spiked frames on Adaptive and Soul."""
+    row = cv2.imread(str(Path(__file__).with_name("soul.png")))
+    panel = SHORT.copy()
+    panel[145:145 + row.shape[0], 75:75 + row.shape[1]] = row
+    return panel
+
+
+@pytest.mark.parametrize("wrong", [.97, .98, 1.02, 1.03])
+@pytest.mark.parametrize("scale,size", [(1, (1440, 2560)), (.625, (900, 1600))])
+def test_size_is_measured_again(tmp_path, scale, size, wrong):
+    """A size a few percent off still finds the rows, but cuts out Soul beside its middle."""
+    frame = screen(scale, size, panel=soul_panel())
+    t = Tracker(tmp_path)
+    t.detector.ratio = 50 / 1440 * wrong
+    for i in range(3):
+        t.scan(frame, 1 + i / 5)
+    assert abs(t.detector.ratio / (50 / 1440) - 1) < .012
+    carried = t.click(100 + 500 * scale, 60 + 180 * scale, 2)["carried"]
+    assert [t.name(r) for r in carried] == ["Adaptive", "Soul"]
+
+
+def test_rune_saved_from_a_poor_picture_gets_its_name_later(tmp_path):
+    t = Tracker(tmp_path)
+    soul = t.known["Soul"]
+    poor = t._identify(np.roll(soul, 5, axis=1))
+    assert t.name(poor) is None
+    assert t._identify(np.roll(soul, 3, axis=1)) == poor and t.name(poor) == "Soul"

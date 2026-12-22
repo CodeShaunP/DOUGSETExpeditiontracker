@@ -18,7 +18,7 @@ from party import Party, read_code
 from pictures import read_picture
 from prices import Prices
 from runelist import PURPLE
-from tracker import Tracker, closest
+from tracker import NAMED, Tracker, closest
 from traverse import around, on_button
 from updates import INSTALLED, VERSION, Updates
 
@@ -588,7 +588,7 @@ def main():
         print(f"{len(rows)} row(s) found")
         for r in rows:
             print(f"  {len(r.tiles)} runes, carried: slot {[i + 1 for i, t in enumerate(r.tiles) if t.carried]}")
-            print("    " + ", ".join(closest(tracker.known, t.image) or "?" for t in r.tiles))
+            print("    " + ", ".join(closest(tracker.known, t.image, NAMED) or "?" for t in r.tiles))
         if rows:
             tracker.scan(frame)
             tracker.click((rows[0].x + 5) / tracker.detector.scale, (rows[0].y + 5) / tracker.detector.scale)
