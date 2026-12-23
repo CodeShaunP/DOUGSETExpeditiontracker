@@ -163,7 +163,7 @@ class Overlay:
     def __init__(self, tracker, game=None, relay=None):
         self.tracker, self.game = tracker, game
         self.party = Party(tracker, relay)
-        self.prices = Prices(tracker.folder)
+        self.prices = Prices(tracker.folder, self.party.relay)
         self.updates = Updates(tracker.folder)
         self.settings = self.party_window = self.reasons = self._shown = None
         self.area = None
@@ -797,7 +797,7 @@ def data_folder():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", help="try a saved screenshot instead of the game; picks its first row")
-    parser.add_argument("--relay", help="address of another party relay, such as a test one")
+    parser.add_argument("--relay", help="address of another relay for parties and prices, such as a test one")
     parser.add_argument("--data", default=data_folder(), help="where runes are saved")
     args = parser.parse_args()
     if INSTALLED:           # it has no console to print to

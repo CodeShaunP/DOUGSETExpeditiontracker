@@ -67,13 +67,13 @@ Everyone in a party sees the same list, table and map total, and changes show up
   Never screenshots or names of people. A code stops working when nobody used it for 7 days.
 
 The trackers meet at a small relay on Cloudflare. `relay/README.md` tells how to put one online; its address goes in
-`RELAY` in `party.py`. Without an address there is no Party button. To try another relay:
+`RELAY` in `party.py`. Without an address there is no Party button and there are no prices. To try another relay:
 `run.bat --relay http://localhost:8787`
 
 ## Good to know
 
-- Prices come straight from poe.ninja, at most once an hour, and are kept on disk. poe.ninja asks apps with many
-  users to fetch prices through a server of their own, so set one up before sharing this widely.
+- Prices come from poe.ninja through the relay, which keeps one copy for everyone, as poe.ninja asks. The copy is
+  renewed when a tracker wants it and it is an hour old. Your tracker also keeps the prices on disk.
 - A mark goes on the Remnant icon nearest to you when you pick. If the map wasn't open shortly before, there is no
   mark. The tracker learns the map from its lines while you walk, so right after you enter an area it takes a few steps.
 - It only takes screenshots and notices left clicks and the key you chose. It never sends input to the game or reads
