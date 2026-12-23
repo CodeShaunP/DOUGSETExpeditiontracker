@@ -1,8 +1,11 @@
-# Party relay
+# Relay
 
 A small Cloudflare Worker that keeps the trackers of one party in step. It holds each party's list of picks: names of
 carried runes, loot names, the runes in the remnant, and a tiny outline of the map's walls around it. No screenshots,
 and no names of people.
+
+It also keeps one copy of poe.ninja's prices for all trackers, at `/prices?league=NAME`. poe.ninja is asked only when
+a tracker wants a league whose copy is an hour old, and sees this project's GitHub page as the contact.
 
 ## Put it online
 
@@ -20,7 +23,7 @@ After that, every change to `relay` on the main branch goes online by itself.
 
 The address is public, so the relay protects itself: party codes have 8 random characters, one address can connect 20
 times a minute, a party holds 8 people and 100 picks, and a party nobody uses for 7 days is deleted. The free plan has
-a daily limit. When it is used up, party mode stops until midnight UTC, and nothing is charged.
+a daily limit. When it is used up, party mode and new prices stop until midnight UTC, and nothing is charged.
 
 ## Try it on your own computer
 

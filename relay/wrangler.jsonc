@@ -4,13 +4,20 @@
   "main": "src/index.js",
   "compatibility_date": "2026-11-01",
   "workers_dev": true,
-  "durable_objects": { "bindings": [{ "name": "PARTY", "class_name": "Party" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Party"] }],
-  // Connections one address may open, so nobody can guess party codes.
+  "durable_objects": {
+    "bindings": [{ "name": "PARTY", "class_name": "Party" }, { "name": "PRICES", "class_name": "Prices" }]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Party"] },
+    { "tag": "v2", "new_sqlite_classes": ["Prices"] }
+  ],
+  // Connections one address may open, so nobody can guess party codes. Counted apart for prices.
   "ratelimits": [{ "name": "CONNECTS", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }],
   // A pull request gets a relay of its own to try, with parties of its own.
   "previews": {
-    "durable_objects": { "bindings": [{ "name": "PARTY", "class_name": "Party" }] },
+    "durable_objects": {
+      "bindings": [{ "name": "PARTY", "class_name": "Party" }, { "name": "PRICES", "class_name": "Prices" }]
+    },
     "ratelimits": [{ "name": "CONNECTS", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } }]
   }
 }

@@ -12,6 +12,7 @@
 // A spot is a tiny drawing of the map's walls around the remnant. Trackers up to 1.1.3 don't know spots,
 // so only those that say so in their hello get them.
 import { DurableObject } from "cloudflare:workers";
+export { Prices } from "./prices.js";
 
 const CODE = /^\/party\/([2-9A-HJ-NP-Z]{8})$/;
 const MAX_PEOPLE = 8, MAX_SOCKETS = 16, MAX_PICKS = 100, MAX_MESSAGE = 8192, MAX_SPOT = 1500;
@@ -24,11 +25,18 @@ export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
     if (path === "/") return new Response("Expedition tracker relay\n");
+    const visitor = request.headers.get("CF-Connecting-IP") ?? "local";
+    if (path === "/prices") {
+      if (request.method !== "GET") return new Response("Only GET\n", { status: 405 });
+      const { success } = await env.CONNECTS.limit({ key: `prices ${visitor}` });
+      if (!success) return new Response("Too many tries, wait a minute\n", { status: 429 });
+      return env.PRICES.get(env.PRICES.idFromName("all")).fetch(request);
+    }
     const code = path.match(CODE)?.[1];
     if (!code) return new Response("Not found\n", { status: 404 });
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
       return new Response("Expected a WebSocket\n", { status: 426 });
-    const { success } = await env.CONNECTS.limit({ key: request.headers.get("CF-Connecting-IP") ?? "local" });
+    const { success } = await env.CONNECTS.limit({ key: visitor });
     if (!success) return new Response("Too many tries, wait a minute\n", { status: 429 });
     return env.PARTY.get(env.PARTY.idFromName(code)).fetch(request);
   },

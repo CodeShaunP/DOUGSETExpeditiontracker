@@ -1,7 +1,7 @@
 """Prices from poe.ninja for the loot in the list.
 
-Uses only the economy endpoints described on https://poe.ninja/docs/api. They are free to use
-but ask for restraint, so prices are kept on disk and fetched again at most once an hour.
+They come from the relay (relay/src/prices.js), which keeps one copy for all trackers. poe.ninja asks for
+that. They are also kept on disk and asked for again when they are an hour old.
 """
 import json
 import re
@@ -13,19 +13,22 @@ from pathlib import Path
 
 import requests
 
-API = "https://poe.ninja/poe2/api/economy/"
+from party import RELAY
+
 ICONS = "https://assets.poe.ninja/"
-HEADERS = {"User-Agent": "expedition-loot-overlay/1.0"}
-TYPES = ["Currency", "Runes", "Expedition", "Verisium", "Ritual", "Fragments", "Abyss", "UncutGems",
-         "LineageSupportGems", "Essences", "SoulCores", "Idols", "Delirium", "Breach", "Forgemarks"]
+HEADERS = {"User-Agent": "expedition-tracker (+https://github.com/CodeShaunP/DOUGSETExpeditiontracker)"}
 DEFAULT_LEAGUE = "Conquerors of Wraeclast"
 REFRESH_SECONDS = 3600       # poe.ninja's own PoE 2 prices change about once an hour
-RETRY_SECONDS = 300          # after a failure; doubles each time, up to an hour
+RETRY_SECONDS = 300          # after a failure, doubles each time, up to an hour
 SAME_WORD = 0.76      # Bear and Boar score 0.75
 
 
 class NoPrices(Exception):
-    """poe.ninja answered, but has nothing for this league."""
+    """poe.ninja has nothing for this league."""
+
+
+class OldPrices(Exception):
+    """The relay can't reach poe.ninja and only has prices from before."""
 
 
 @dataclass
@@ -89,7 +92,8 @@ def is_random(text):
 
 
 class Prices:
-    def __init__(self, folder):
+    def __init__(self, folder, relay=RELAY):
+        self.relay = relay
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         self.settings = {"league": DEFAULT_LEAGUE, "on_screen": True, "on_map": True, "marks_shown": True,
@@ -139,9 +143,9 @@ class Prices:
             error, wait = None, 0
         except NoPrices as e:
             error, wait = str(e), REFRESH_SECONDS
-        except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError) as e:
+        except (OldPrices, requests.RequestException, ValueError, KeyError, TypeError, AttributeError) as e:
             wait = min(RETRY_SECONDS * 2 ** self._failures, REFRESH_SECONDS)
-            error = f"Can't get prices from poe.ninja ({type(e).__name__}), trying again in {wait // 60} min"
+            error = f"Can't get new prices ({type(e).__name__}), trying again in {wait // 60} min"
         if league == self.league:        # it can be changed while this runs
             self.error = error
             self._failures = self._failures + 1 if error else 0
@@ -149,32 +153,18 @@ class Prices:
         return True
 
     def _fetch(self, league, now):
-        old = self._cache.get(league, {}).get("types", {})
-        with requests.Session() as session:
-            session.headers.update(HEADERS)
-
-            def get(path, **more):
-                return session.get(API + path, timeout=15, **more)
-
-            answer = get("leagues")
-            answer.raise_for_status()
-            self.leagues = [entry["id"] for entry in answer.json()]
-            types = {}
-            for kind in TYPES:
-                known = old.get(kind, {})
-                etag = known.get("etag") if "icons" in known else None
-                answer = get("exchange/current/overview", params={"league": league, "type": kind},
-                             headers={"If-None-Match": etag} if etag else {})
-                if answer.status_code == 304:
-                    types[kind] = old[kind]
-                elif answer.status_code != 404:       # 404: nothing there for this league
-                    answer.raise_for_status()
-                    types[kind] = {**self._overview(answer.json()), "etag": answer.headers.get("ETag")}
+        answer = requests.get(self.relay + "/prices", params={"league": league}, headers=HEADERS, timeout=30)
+        answer.raise_for_status()
+        data = answer.json()
+        types, age = data["types"], data["age"]
+        self.leagues = data["leagues"]
         if not types:
             raise NoPrices(f"poe.ninja has no prices for {league}")
-        self._cache[league] = {"time": now, "types": types}
+        self._cache[league] = {"time": now - age, "types": types}
         self._store("prices.json", {"leagues": self.leagues, "prices": self._cache})
         self._fetch_icons(types)
+        if age >= REFRESH_SECONDS:
+            raise OldPrices
 
     def icon(self, unit):
         """File with the picture of a currency. It may not be there (yet)."""
@@ -193,16 +183,6 @@ class Prices:
                 self.icon(unit).write_bytes(answer.content)
             except (requests.RequestException, OSError):
                 pass
-
-    @staticmethod
-    def _overview(data):
-        """Item prices in the primary currency, and how much of each currency one of it buys."""
-        names = {item["id"]: item["name"] for item in data["items"]}
-        core = data["core"]
-        return {"items": {names[line["id"]]: line["primaryValue"] for line in data["lines"]
-                          if line["id"] in names and line.get("primaryValue")},
-                "rates": {**core["rates"], core["primary"]: 1},
-                "icons": {item["id"]: item.get("image") for item in core.get("items", [])}}
 
     def worth(self, text):
         """The Worth of loot like "3x Regal Orb", or None if it has no price."""

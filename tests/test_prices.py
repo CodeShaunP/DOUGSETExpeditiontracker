@@ -8,53 +8,41 @@ import requests
 from test_overlay import REF, SHORT      # also makes the tracker's modules importable
 import prices
 from detector import Detector
-from prices import DEFAULT_LEAGUE, TYPES, Prices, find, split_count
+from prices import DEFAULT_LEAGUE, Prices, find, split_count
 from reader import read_line
 from tracker import Tracker
 
-# Shaped like poe.ninja's answers: some leagues are priced in divine orbs, others in exalted orbs.
+# Shaped like the relay's answers: some leagues are priced in divine orbs, others in exalted orbs.
 ICON = "https://assets.poe.ninja/divine.webp"
-CORE = {"items": [{"id": "divine", "image": ICON}, {"id": "exalted", "image": "https://example.com/x.webp"}],
-        "primary": "divine", "secondary": "chaos", "rates": {"chaos": 27.59, "exalted": 302.7}}
-STANDARD = {"primary": "exalted", "secondary": "chaos", "rates": {"chaos": 0.67, "divine": 0.05}}
+RATES = {"divine": 1, "chaos": 27.59, "exalted": 302.7}
+STANDARD = {"exalted": 1, "chaos": 0.67, "divine": 0.05}
 ITEMS = {"Currency": {"Divine Orb": 1, "Exalted Orb": 0.0033, "Regal Orb": 0.00233, "Hinekora's Lock": 536.2},
          "Expedition": {"Thaumaturgic Flux (Level 16)": 0.00296, "Thaumaturgic Flux (Level 18)": 0.00492},
          "Ritual": {"Medved's Saga": 0.114}}
 
 
 class Site:
-    """Stands in for poe.ninja and notes what is asked of it."""
+    """Stands in for the relay and notes what is asked of it."""
 
     def __init__(self, monkeypatch):
-        self.asked, self.down, self.core = [], False, CORE
+        self.asked, self.down, self.rates, self.age = [], False, RATES, 0
         self.icons = []
-        monkeypatch.setattr(prices.requests.Session, "get", self.get)
-        monkeypatch.setattr(prices.requests, "get", self.get_icon)
-
-    def get_icon(self, url, headers=None, timeout=None):
-        self.icons.append(url)
-        answer = requests.Response()
-        answer.status_code, answer._content = 200, b"picture"
-        return answer
+        monkeypatch.setattr(prices.requests, "get", self.get)
 
     def get(self, url, params=None, headers=None, timeout=None):
-        self.asked.append((url, params, headers))
-        if self.down:
-            raise requests.ConnectionError("no network")
         answer = requests.Response()
         answer.status_code = 200
-        if url.endswith("/leagues"):
-            answer.json = lambda: [{"id": n, "name": n} for n in (DEFAULT_LEAGUE, "Standard")]
-        elif params["league"] == "Gone":
-            answer.status_code = 404
-        elif headers:
-            answer.status_code = 304
-        else:
-            items = ITEMS.get(params["type"], {})
-            answer.headers["ETag"] = "tag"
-            answer.json = lambda: {"core": self.core,
-                                   "items": [{"id": n.lower(), "name": n} for n in items] + [{"id": "x", "name": "Unpriced"}],
-                                   "lines": [{"id": n.lower(), "primaryValue": v} for n, v in items.items()]}
+        if params is None:
+            self.icons.append(url)
+            answer._content = b"picture"
+            return answer
+        self.asked.append((url, params))
+        if self.down:
+            raise requests.ConnectionError("no network")
+        icons = {"divine": ICON, "exalted": "https://example.com/x.webp"}
+        types = {kind: {"items": items, "rates": self.rates, "icons": icons} for kind, items in ITEMS.items()}
+        answer.json = lambda: {"leagues": [DEFAULT_LEAGUE, "Standard"], "age": self.age,
+                               "types": {} if params["league"] == "Gone" else types}
         return answer
 
 
@@ -110,22 +98,38 @@ def test_divine_from_one_divine_up_and_exalted_below(tmp_path, site):
 
 
 def test_league_priced_in_exalted_orbs(tmp_path, site):
-    site.core = STANDARD
+    site.rates = STANDARD
     p = Prices(tmp_path)
     p.refresh(1000)
     assert p.price("1x Hinekora's Lock") == "26.8 div"
     assert p.price("5x Divine Orb") == "5 ex"
 
 
-def test_asks_once_an_hour_and_only_for_changes(tmp_path, site):
-    Prices(tmp_path).refresh(1000)
-    assert len(site.asked) == 1 + len(TYPES)
+def test_asks_the_relay_once_an_hour(tmp_path, site):
+    Prices(tmp_path, "https://relay").refresh(1000)
+    assert site.asked == [("https://relay/prices", {"league": DEFAULT_LEAGUE})]
     again = Prices(tmp_path)                            # restarting doesn't ask again
     assert not again.refresh(4500) and again.price("1x Divine Orb") == "1 div"
-    site.asked.clear()
-    assert again.refresh(4601)
-    assert all(headers == {"If-None-Match": "tag"} for _, _, headers in site.asked[1:])
+    assert again.refresh(4601) and len(site.asked) == 2
     assert again.price("1x Divine Orb") == "1 div" and again.updated() == 4601
+
+
+def test_age_of_the_relays_copy_counts(tmp_path, site):
+    site.age = 3000
+    p = Prices(tmp_path)
+    assert p.refresh(10000) and p.updated() == 7000 and p.error is None
+    assert not p.refresh(10599) and p.refresh(10600)
+
+
+def test_relay_without_new_prices(tmp_path, site):
+    """It can't reach poe.ninja, so its old prices are shown and it is not asked all the time."""
+    site.age = 5000
+    p = Prices(tmp_path)
+    p.refresh(10000)
+    assert p.price("1x Divine Orb") == "1 div" and p.updated() == 5000 and "5 min" in p.error
+    assert not p.refresh(10299)
+    site.age = 0
+    assert p.refresh(10300) and p.error is None and p.updated() == 10300
 
 
 def test_old_prices_stay_when_the_site_is_down(tmp_path, site):
@@ -234,7 +238,7 @@ def test_map_total(tmp_path, site):
     assert p.total(["1x Medved's Saga", "3x Regal Orb", "Unique Sword", "1x Unpriced"]) == (0, "36.6", 2)
     assert p.total(["1x Hinekora's Lock", "1x Medved's Saga"]) == (536, "95", 0)
     assert p.total(["9x Medved's Saga"]) == (1, "7.9", 0)          # small loot adds up to divine orbs
-    site.core = STANDARD
+    site.rates = STANDARD
     p.choose("Standard")
     p.refresh(1001)
     assert p.total(["30x Divine Orb"]) == (1, "10", 0)
