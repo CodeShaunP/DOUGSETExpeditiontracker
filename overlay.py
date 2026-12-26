@@ -25,6 +25,7 @@ from traverse import around, on_button
 from updates import INSTALLED, VERSION, Updates
 
 GAME_TITLE = "Path of Exile 2"
+ICON = Path(__file__).parent / "packaging" / "icon.ico"
 SCAN_SECONDS = 0.2
 NOTICE_SECONDS = 15     # how long the status line says what a click on Traverse did
 BG, PANEL, FG, DIM, GOLD = "#17130f", "#241d16", "#e8dcc4", "#95876f", "#d9a441"
@@ -51,6 +52,8 @@ class Game:
             ctypes.windll.shcore.SetProcessDpiAwareness(2)
         except (AttributeError, OSError):
             ctypes.windll.user32.SetProcessDPIAware()
+        if not INSTALLED:       # or the taskbar shows Python's icon
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("CodeShaunP.ExpeditionTracker")
         self.u = ctypes.WinDLL("user32")
         self.u.GetForegroundWindow.restype = wintypes.HWND
         self.u.WindowFromPoint.argtypes = [wintypes.POINT]
@@ -172,6 +175,10 @@ class Overlay:
         self.notice = None          # (text, when) for the status line
         self.error = self.loot_error = None
         self.root = root = tk.Tk()
+        try:
+            root.iconbitmap(default=str(ICON))
+        except tk.TclError:
+            pass                # only Windows can read it
         root.title("Carried runes")
         root.overrideredirect(True)
         root.attributes("-topmost", True)
@@ -185,6 +192,7 @@ class Overlay:
         title = tk.Label(head, text="Carried runes", bg=PANEL, fg=GOLD, font=("Segoe UI", 11, "bold"))
         title.pack(side="left", padx=8, pady=5)
         self._button(head, "✕", root.destroy).pack(side="right", padx=6)
+        self._button(head, "—", self._minimize).pack(side="right", padx=6)
         self._button(head, "New expedition", self._new_expedition).pack(side="right", padx=6)
         self._button(head, "Settings", self._open_settings).pack(side="right", padx=6)
         if self.party.relay:
@@ -215,6 +223,7 @@ class Overlay:
         self.status = tk.Label(foot, bg=BG, fg=DIM, font=("Segoe UI", 9), anchor="w",
                                justify="left", wraplength=300)
         self.status.pack(side="left", fill="x")
+        self._make_taskbar_button()
         root.update_idletasks()
         if game:
             game.keep_focus(root)
@@ -252,6 +261,46 @@ class Overlay:
 
     def _drag(self, e):
         e.widget.winfo_toplevel().geometry(f"+{e.x_root - self.grip[0]}+{e.y_root - self.grip[1]}")
+
+    def _make_taskbar_button(self):
+        """An invisible window that is only there, minimized, while the tracker is: its taskbar button.
+
+        The tracker's own window can't have one, as it is kept off the taskbar and Alt+Tab, away from the game's focus.
+        """
+        self.minimized = None       # while minimized: [(window, its place)], a place of None for a withdrawn one
+        self.taskbar = window = tk.Toplevel(self.root)
+        window.withdraw()
+        window.title("Expedition Tracker")
+        window.attributes("-alpha", 0)
+        window.protocol("WM_DELETE_WINDOW", self.root.destroy)      # "Close window" on the taskbar
+        window.bind("<Map>", self._restore)                         # a click on the taskbar
+
+    def _minimize(self):
+        """Puts the tracker's windows away until its taskbar button is clicked. What is drawn on the game stays."""
+        if self.minimized is not None:
+            return
+        self.minimized = []
+        for window in (self.root, self.reasons, self.settings, self.party_window):
+            if not window or not window.winfo_exists():
+                continue
+            if window.overrideredirect():       # moved away, as showing it again could take focus from the game
+                self.minimized.append((window, f"+{window.winfo_x()}+{window.winfo_y()}"))
+                window.geometry(AWAY)
+            elif window.state() == "normal":
+                self.minimized.append((window, None))
+                window.withdraw()
+        self.taskbar.iconify()
+
+    def _restore(self, _=None):
+        if self.minimized is None:
+            return
+        windows, self.minimized = self.minimized, None
+        self.taskbar.withdraw()
+        for window, place in windows:
+            if place:
+                window.geometry(place)
+            else:
+                window.deiconify()
 
     def _toggle_reasons(self):
         """Opens or closes the table that tells why each island rumour has its rank."""
@@ -667,7 +716,7 @@ class Overlay:
         covered = self.marks.show(self.map.places if self._marks_shown() else {}, words, area)
         for window in (self.root, self.labels.window, self.ranks.window, self.settings, self.party_window,
                        self.reasons):
-            if window and window.winfo_exists():
+            if window and window.winfo_exists() and window.winfo_viewable():
                 x, y = window.winfo_rootx(), window.winfo_rooty()
                 covered.append((x, y, x + window.winfo_width(), y + window.winfo_height()))
         self.map.covers = covered

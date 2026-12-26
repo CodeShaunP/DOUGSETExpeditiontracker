@@ -13,7 +13,8 @@ you click a combination it lists the rune with the spikes on top: the one that c
 2. Set the game to **Windowed Fullscreen**. Nothing can draw over exclusive fullscreen.
 3. Start **Expedition Tracker** from the Start menu.
 
-Drag the window by its title, somewhere that doesn't cover the panel.
+Drag the window by its title, somewhere that doesn't cover the panel. **—** minimizes it to the taskbar; click it there
+to bring it back. It keeps tracking meanwhile, and prices, marks and ranks stay on the game screen.
 
 The tracker looks for a new version when it starts and once an hour, and shows **Update now** when there is one. Nothing
 is installed until you click it. **Settings** has **Check for updates**. An update keeps your list, names and settings.
