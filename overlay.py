@@ -13,6 +13,7 @@ from tkinter import simpledialog, ttk
 import cv2
 import numpy as np
 
+from banner import RED, WHITE, Banner
 from labels import AWAY, Labels, currency_picture
 from marks import Marks, MapWatch
 from party import Party, read_code
@@ -28,6 +29,7 @@ GAME_TITLE = "Path of Exile 2"
 ICON = Path(__file__).parent / "packaging" / "icon.ico"
 SCAN_SECONDS = 0.2
 NOTICE_SECONDS = 15     # how long the status line says what a click on Traverse did
+WARNING_SECONDS = 8
 BG, PANEL, FG, DIM, GOLD = "#17130f", "#241d16", "#e8dcc4", "#95876f", "#d9a441"
 VIOLET, LINE = "#c79bff", "#4a3d2c"
 
@@ -173,6 +175,7 @@ class Overlay:
         self.frame = None           # the last screenshot of the game, from the scan loop
         self.screen = None          # for screenshots from the window's own thread
         self.notice = None          # (text, when) for the status line
+        self.warned = [], 0         # the runes to warn about in the last pick, and when that was
         self.error = self.loot_error = None
         self.root = root = tk.Tk()
         try:
@@ -233,6 +236,8 @@ class Overlay:
             self.shortcut = Shortcut(game, self.prices.settings["marks_key"])
             self.map = MapWatch(tracker, game, lambda: self.prices.settings["on_map"])
             threading.Thread(target=self.map.loop, daemon=True).start()
+            self.banner = Banner(root)
+            game.keep_focus(self.banner.window, click_through=True)
             self.ranks = Ranks(root)
             game.keep_focus(self.ranks.window, click_through=True)
             # The box and a Remnant's panel are never open together.
@@ -653,11 +658,13 @@ class Overlay:
                 choice = self.tracker.click(x, y, now, self.map.follower.elsewhere(now))
                 if choice:
                     self.map.picked.append(choice["id"])
+                    self.warned = self.tracker.unwanted(choice), now
                 elif self._traverses(x, y, area):
                     self._new_expedition("New map: s")
             if self.shortcut.pressed() and self.game.area():
                 self._toggle_marks()
             self._show_labels(area)
+            self._show_warning(area)
             self._show_marks(area)
             self.ranks.show(self.rumours.found, area, self.rumours.rumours.size)
         if self.tracker.changed:
@@ -707,6 +714,13 @@ class Overlay:
             priced = [(x, y, self.prices.worth(loot)) for x, y, loot in found]
             self.labels.show([p for p in priced if p[2]], area, scale)
 
+    def _show_warning(self, area):
+        """Says for a while that the combination picked last has a rune to look out for."""
+        runes, when = self.warned
+        if time.monotonic() - when >= WARNING_SECONDS:
+            runes = []
+        self.banner.show(f"⚠ {' and '.join(runes)} rune in your choice!" if runes else None, area)
+
     def _show_marks(self, area):
         """Rings on the game's map where runes were picked, by anyone in the party."""
         name, words = self.tracker.name, {}
@@ -714,8 +728,8 @@ class Overlay:
             names = [name(rune) or "Unnamed rune" for rune in choice["carried"]]
             words[choice["id"]] = [(n, GOLD if n == "Opulent" else VIOLET if n in PURPLE else FG) for n in names]
         covered = self.marks.show(self.map.places if self._marks_shown() else {}, words, area)
-        for window in (self.root, self.labels.window, self.ranks.window, self.settings, self.party_window,
-                       self.reasons):
+        for window in (self.root, self.labels.window, self.ranks.window, self.banner.window, self.settings,
+                       self.party_window, self.reasons):
             if window and window.winfo_exists() and window.winfo_viewable():
                 x, y = window.winfo_rootx(), window.winfo_rooty()
                 covered.append((x, y, x + window.winfo_width(), y + window.winfo_height()))
@@ -755,6 +769,9 @@ class Overlay:
                 name.pack(side="left")
             if not choice["carried"]:
                 tk.Label(names, text="No rune carried", bg=BG, fg=DIM, font=("Segoe UI", 10)).pack(anchor="w")
+            if t.unwanted(choice):
+                tk.Label(names, text="⚠ " + ", ".join(t.unwanted(choice)), bg=RED, fg=WHITE, padx=4,
+                         font=("Segoe UI", 9, "bold")).pack(side="left", padx=(8, 0))
             loot = tk.Frame(info, bg=BG)
             loot.pack(anchor="w")
             if choice["reward"]:
