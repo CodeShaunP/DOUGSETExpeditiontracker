@@ -45,6 +45,9 @@ is installed until you click it. **Settings** has **Check for updates**. An upda
   where to use a logbook. "?" is a rumour without a rank. **Rumour ranks**, at the bottom right of the window, opens a
   table with the zone behind each rumour and why it has its rank. The table is in `rumours.py`, and **Settings** can
   turn the ranks on the game screen off. They need the game in English.
+- Picking a combination with the **Bloodletting** rune, carried or not, shows a red warning at the top of the game for 8
+  seconds, and a red mark on its line in the list. Pick another combination of the Remnant to change it. Runes to warn
+  about are in `WARN` in `runelist.py`. For a pick by someone else in the party only the carried runes are checked.
 - **✕** on a line removes it. **New expedition** clears the list and the table but keeps the names.
 - Clicking **Traverse** on the atlas does the same as **New expedition**, so every new map starts with an empty list.
   The bottom line of the window says so for a few seconds. This needs the game in English.

@@ -10,7 +10,7 @@ from pathlib import Path
 from detector import PITCH, SAME_RUNE, Detector, same_picture, same_row, similarity
 from pictures import read_picture, save_picture
 from reader import read_line
-from runelist import GROUPS, listed
+from runelist import GROUPS, WARN, listed
 
 REOPEN_SECONDS = 60    # this soon after a choice, half of a Remnant's rows are enough to know it again
 CLOSED_SECONDS = 1.0
@@ -123,6 +123,7 @@ class Tracker:
             left = min(r.x for r in self._full)
             choice = {"carried": [self._identify(i) for i in row.carried],
                       "reward": self._save_reward(row.reward),
+                      "runes": [closest(self.known, t.image, NAMED) or "" for t in row.tiles],
                       # Tells party members' picks in the same remnant apart from picks in another.
                       "remnant": [[closest(self.known, t.image, NAMED) or "" for t in r.tiles] for r in self._full],
                       "slots": sorted({round((r.x - left) / PITCH) + i
@@ -269,6 +270,14 @@ class Tracker:
         if rune.startswith("="):
             return rune[1:] or None
         return self.names.get(rune) or self._recognized.get(rune)
+
+    def unwanted(self, choice):
+        """Names of the runes to warn about in a choice, carried or not.
+
+        Of a party member's choice only the carried runes are known.
+        """
+        names = [*choice.get("runes", ()), *(self.name(rune) or "" for rune in choice["carried"])]
+        return sorted(WARN & {listed(n) for n in names})
 
     def need_have(self):
         """What the need/have table shows: (groups, unnamed).
