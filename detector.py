@@ -44,6 +44,7 @@ class Row:
     short: bool = False  # the reward is beside the runes
     loot: str | None = None     # the reward as text, once read
     read: bool = False   # `loot` belongs to this very picture
+    clear: np.ndarray | None = None     # the reward's picture when all of it was read, without a tooltip over it
 
     @property
     def reward_middle(self):

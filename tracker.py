@@ -98,7 +98,8 @@ class Tracker:
             for row in rows:        # what was read before is still true for an unchanged row
                 old = next((o for o in self.rows if abs(o.y - row.y) <= 6 and same_row(o, row)), None)
                 if old and not row.read:
-                    row.loot, row.read = old.loot, old.read and same_picture(old.reward, row.reward)
+                    row.loot, row.clear = old.loot, old.clear
+                    row.read = old.read and same_picture(old.reward, row.reward)
             if rows:
                 if not self._last_seen or now - self._last_seen > CLOSED_SECONDS:
                     self._panel += 1
@@ -122,7 +123,7 @@ class Tracker:
                 return None
             left = min(r.x for r in self._full)
             choice = {"carried": [self._identify(i) for i in row.carried],
-                      "reward": self._save_reward(row.reward),
+                      "reward": self._save_reward(row.reward if row.clear is None else row.clear),
                       "runes": [closest(self.known, t.image, NAMED) or "" for t in row.tiles],
                       # Tells party members' picks in the same remnant apart from picks in another.
                       "remnant": [[closest(self.known, t.image, NAMED) or "" for t in r.tiles] for r in self._full],
@@ -169,6 +170,7 @@ class Tracker:
             with self.lock:
                 if whole(loot) or not whole(row.loot):
                     row.loot = loot
+                    row.clear = row.reward if whole(loot) else None
                 row.read = True
         with self.lock:
             todo = [c for c in self.choices if "loot" not in c and c["reward"]]
