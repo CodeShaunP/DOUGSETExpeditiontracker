@@ -66,3 +66,26 @@ def test_warning_on_the_game():
             assert place()[0] < -10000
     finally:
         root.destroy()
+
+
+def test_picture_of_a_reward_under_a_tooltip(tmp_path):
+    """Hovering a rune before the click covers the reward: the picture from before that is kept."""
+    t = Tracker(tmp_path)
+    t.detector.search(REF)
+    t.scan(REF, 1)
+    t.read_loot()
+    row = t.rows[0]
+    clear, scale = row.reward.copy(), t.detector.scale
+    covered = REF.copy()
+    end = round((row.x + 716) / scale)
+    top, bottom = (round((row.y + dy) / scale) for dy in (62, 98))
+    left = end - round(clear.shape[1] / scale)
+    covered[top:bottom, left - 200:left + 20] = 15
+    cv2.putText(covered, "Bloodletting Rune", (left - 190, bottom - 10), 0, .6, (230, 230, 230), 1)
+    for i in range(3):
+        t.scan(covered, 1.2 + i / 5)
+        t.read_loot()
+    assert t.rows[0].reward.shape != clear.shape        # the tooltip is in the way
+    choice = t.click(600, 250, 2)
+    saved = cv2.imread(str(tmp_path / choice["reward"]))
+    assert saved.shape == clear.shape and (saved == clear).all()
