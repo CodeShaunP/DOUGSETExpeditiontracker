@@ -21,6 +21,7 @@ from pictures import read_picture
 from prices import Prices
 from rumours import COLORS, TABLE, Ranks, RumourWatch
 from runelist import PURPLE
+from screen import screenshots
 from tracker import NAMED, Tracker, closest
 from traverse import around, on_button
 from updates import INSTALLED, VERSION, Updates
@@ -378,8 +379,7 @@ class Overlay:
         self.marks_button.config(text="Hide marks" if self._marks_shown() else "Show marks")
 
     def _scan_loop(self):
-        import mss
-        with mss.MSS() if hasattr(mss, "MSS") else mss.mss() as screen:
+        with screenshots() as screen:
             while True:
                 start = time.monotonic()
                 try:
@@ -696,9 +696,8 @@ class Overlay:
             return False
 
     def _grab_screen(self, area):
-        import mss
         if self.screen is None:
-            self.screen = mss.MSS() if hasattr(mss, "MSS") else mss.mss()
+            self.screen = screenshots()
         return np.ascontiguousarray(np.asarray(self.screen.grab(area))[:, :, :3])
 
     def _show_labels(self, area):
