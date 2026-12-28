@@ -12,6 +12,7 @@ import numpy as np
 
 from gamemap import HEIGHT, Follower, shrink, view
 from labels import AWAY, CLEAR
+from screen import screenshots
 
 BACK, PLUS = "#17130f", "#95876f"
 LOOK_SECONDS = .08          # between two looks at the map
@@ -34,8 +35,7 @@ class MapWatch:
         self._seen = self._tried = 0.0
 
     def loop(self):
-        import mss
-        with mss.MSS() if hasattr(mss, "MSS") else mss.mss() as screen:
+        with screenshots() as screen:
             while True:
                 start = time.monotonic()
                 try:
