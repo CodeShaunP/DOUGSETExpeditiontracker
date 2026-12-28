@@ -424,3 +424,35 @@ def test_rune_saved_from_a_poor_picture_gets_its_name_later(tmp_path):
     poor = t._identify(np.roll(soul, 5, axis=1))
     assert t.name(poor) is None
     assert t._identify(np.roll(soul, 3, axis=1)) == poor and t.name(poor) == "Soul"
+
+
+def alone_panel():
+    """A Remnant that stands alone: no rune has spikes, only the Remnant's own has a blue frame."""
+    rows = cv2.imread(str(Path(__file__).with_name("alone.png")))
+    panel = SHORT.copy()
+    panel[146:146 + rows.shape[0], 71:71 + rows.shape[1]] = rows
+    return panel
+
+
+@pytest.mark.parametrize("scale,size", [
+    (1, (1440, 2560)), (.75, (1080, 1920)), (1.5, (2160, 3840)), (1.17, (1440, 2560)), (.625, (900, 1600))])
+def test_remnant_that_stands_alone(tmp_path, scale, size):
+    frame = screen(scale, size, panel=alone_panel())
+    t = Tracker(tmp_path)
+    for i in range(130):                # as in the game, one size at a time
+        t.scan(frame, 1 + i / 5)
+        if t.rows and t.detector._sure:
+            break
+    assert slots(t.rows) == [(5, [])] * 5 and all(r.short for r in t.rows)
+    t.read_loot()
+    assert [r.loot for r in t.rows] == [f"1x Warding Rune of {n}" for n in (
+        "Hollowing", "Bodyguards", "Equinox", "Obsession", "Armature")]
+    choice = t.click(100 + 500 * scale, 60 + 320 * scale, 30)
+    assert choice["carried"] == [] and choice["loot"] == "1x Warding Rune of Equinox"
+    assert choice["runes"] == ["Ward", "Tempest", "Protective", "Stone", "Bloodletting"]
+    assert t.unwanted(choice) == ["Bloodletting"]
+
+
+def test_blue_frames_only_count_without_spikes():
+    spiked, own = Detector._all_anchors(SHORT)
+    assert spiked and not own and len(Detector._own_anchors(SHORT)) == 5

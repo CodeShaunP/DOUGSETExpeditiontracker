@@ -2,7 +2,9 @@
 
 Frames are resized so that a rune tile is always TILE pixels wide, whatever the
 game resolution. The anchor is the top edge of the gold frame with its three
-spikes; the rest of the row is read off the fixed grid around it.
+spikes; the rest of the row is read off the fixed grid around it. A Remnant that
+stands alone carries nothing and has no spikes: there it is the blue frame of the
+Remnant's own rune, which every combination has.
 """
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,11 +24,15 @@ ROW_TOP, ROW_BOTTOM, SHORT_BOTTOM = 3, 104, 56     # and relative to the tile's 
 ANCHOR = (4, 11)     # tile origin minus the template's origin
 SPIKE_SCORE = 0.7    # real spikes score 0.85 and up
 LOCK_SCORE = 0.8     # needed before trusting a newly found size
+OWN_SCORE = 0.84     # for the blue frame: 0.88 and up at the right size, still 0.8 at one 11% off
 SAME_RUNE = 0.75     # same rune scores ~0.99, different runes below 0.4
 GUESS = 50 / 1440    # expected tile width / window height; other sizes are searched
 
 _TEMPLATE = read_picture(Path(__file__).parent / "assets" / "spikes.png", cv2.IMREAD_GRAYSCALE)
 _HALF = cv2.resize(_TEMPLATE, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)
+_OWN = read_picture(Path(__file__).parent / "assets" / "own.png", cv2.IMREAD_GRAYSCALE)     # how blue the frame is
+_OWN_HALF = cv2.resize(_OWN, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)
+OWN_ANCHOR = (1, 2)  # tile origin minus that template's origin
 
 
 @dataclass
@@ -154,7 +160,7 @@ class Detector:
     def _read(self, frame, ratio, previous):
         self.scale = TILE / (ratio * frame.shape[0])
         img = self._resize(frame, self.scale)
-        return self._share_slot(self._merge(img, self._rows(img, self._anchors(img)), previous))
+        return self._share_slot(self._merge(img, self._rows(img, *self._all_anchors(img)), previous))
 
     def search(self, frame):
         """Scan every size now, for a single still image."""
@@ -171,16 +177,32 @@ class Detector:
         interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC
         return cv2.resize(frame, None, fx=scale, fy=scale, interpolation=interp)
 
-    @staticmethod
-    def _anchors(img, threshold=SPIKE_SCORE):
+    @classmethod
+    def _all_anchors(cls, img, threshold=SPIKE_SCORE, own_threshold=OWN_SCORE):
+        """The spiked tiles, and only if there are none, the tiles with a blue frame."""
+        spiked = cls._anchors(img, threshold)
+        return spiked, [] if spiked else cls._own_anchors(img, own_threshold)
+
+    @classmethod
+    def _anchors(cls, img, threshold=SPIKE_SCORE):
         """(score, x, y) of the tile inside each spiked frame."""
-        th, tw = _TEMPLATE.shape
+        return cls._find(img, cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), _TEMPLATE, _HALF, ANCHOR, threshold)
+
+    @classmethod
+    def _own_anchors(cls, img, threshold=OWN_SCORE):
+        """(score, x, y) of the tile inside each blue frame."""
+        b, g, r = cv2.split(img)
+        return cls._find(img, cv2.subtract(cv2.min(b, g), r), _OWN, _OWN_HALF, OWN_ANCHOR, threshold)
+
+    @staticmethod
+    def _find(img, gray, template, half, offset, threshold):
+        """(score, x, y) of the tiles at `offset` from where `template` is in `gray`, a grey version of `img`."""
+        th, tw = template.shape
         if img.shape[0] < th or img.shape[1] < tw:
             return []
-        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         # Look at half size first, then check each candidate at full size.
         small = cv2.resize(gray, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)
-        coarse = cv2.matchTemplate(small, _HALF, cv2.TM_CCOEFF_NORMED)
+        coarse = cv2.matchTemplate(small, half, cv2.TM_CCOEFF_NORMED)
         found = []
         for _ in range(60):
             _, best, _, (x, y) = cv2.minMaxLoc(coarse)
@@ -191,8 +213,8 @@ class Detector:
             patch = gray[top:top + th + 9, left:left + tw + 9]
             if patch.shape[0] < th or patch.shape[1] < tw:
                 continue
-            _, best, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(patch, _TEMPLATE, cv2.TM_CCOEFF_NORMED))
-            tx, ty = left + x + ANCHOR[0], top + y + ANCHOR[1]
+            _, best, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(patch, template, cv2.TM_CCOEFF_NORMED))
+            tx, ty = left + x + offset[0], top + y + offset[1]
             if best >= threshold and _is_tile(img, tx, ty) and (
                     _is_tile(img, tx - PITCH, ty) or _is_tile(img, tx + PITCH, ty)):
                 found.append((best, tx, ty))
@@ -207,7 +229,8 @@ class Detector:
         """
         height = frame.shape[0]
         scale = TILE / (ratio * height)
-        anchors = self._anchors(self._resize(frame, scale), 0.5)
+        spiked, own = self._all_anchors(self._resize(frame, scale), 0.5, 0.5)
+        anchors = spiked or own
         if not anchors:
             return None
         middle = (anchors[0][2] + TILE / 2) / scale
@@ -217,17 +240,17 @@ class Detector:
         for k in range(-14, 15):
             r = ratio * (1 + k / 200)
             img = self._resize(band, TILE / (r * height))
-            anchors = self._anchors(img, LOCK_SCORE)
+            anchors = (self._anchors(img, LOCK_SCORE), []) if spiked else ([], self._own_anchors(img))
             fit = sum(_edge(img, row.x + i * PITCH, row.y)
-                      for row in self._rows(img, anchors) for i in range(len(row.tiles)))
+                      for row in self._rows(img, *anchors) for i in range(len(row.tiles)))
             if fit > best:
                 best, exact = fit, r
         return exact
 
     @staticmethod
-    def _rows(img, anchors):
+    def _rows(img, spiked, own=()):
         spots = {}
-        for _, x, y in anchors:
+        for _, x, y in [*spiked, *own]:
             key = next((k for k in spots if abs(k - y) <= 4), y)
             spots.setdefault(key, []).append(x)
         first = {}
@@ -241,6 +264,7 @@ class Detector:
         # Rows without a spiked rune start in the same column, but may be too short to
         # reach the spiked one.
         left = min(first.values(), default=0)
+        carried = {(x, y) for _, x, y in spiked}
         todo = list(first)
         while todo:
             y = todo.pop()
@@ -262,7 +286,7 @@ class Detector:
                 tx = x + i * PITCH
                 if not _is_tile(img, tx, y):
                     break
-                tiles.append(Tile(_interior(img, tx, y).copy(), any(abs(tx - c) <= 6 for c in spots[y])))
+                tiles.append(Tile(_interior(img, tx, y).copy(), any(abs(tx - a) <= 6 and abs(y - b) <= 4 for a, b in carried)))
             if tiles:
                 short = _is_short(img, left, y)
                 rows.append(Row(x, y, tiles, _reward(img, x, y, len(tiles), short), short))
