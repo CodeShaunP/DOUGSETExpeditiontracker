@@ -233,7 +233,7 @@ def test_no_pictures_or_files_are_sent(tmp_path):
     t.scan(REF, 1)
     t.click(*UPPER, 1)
     pick = p.pending[0]["pick"]
-    assert set(pick) == {"id", "carried", "remnant", "slots"} and pick["slots"] == [2] and pick["carried"] == ["Bloodletting"]
+    assert set(pick) == {"id", "carried", "runes", "remnant", "slots"} and pick["slots"] == [2] and pick["carried"] == ["Bloodletting"]
     assert pick["remnant"][0] == ["Rage", "Vision", "Bloodletting", "Moon", "Time", "Wisdom"]
     assert len(json.dumps(p.pending[0])) < 1000
 
@@ -304,3 +304,36 @@ def test_equal_remnants_at_other_places(players):
     until(lambda: not friend.p.pending)
     assert [c["id"] for c in friend.t.choices] == [first["id"], second["id"]]
     same([host], friend.runes)
+
+
+def test_the_hosts_runes_warn_everyone(players):
+    host, friend, other = players(3)
+    host.t.warn, friend.t.warn, other.t.warn = {"Rage"}, {"Moon"}, set()
+    host.pick(SHORT, SHORT_ROW)
+    host.p.start()
+    until(lambda: host.p.online)
+    for p in (friend, other):
+        p.p.join(host.p.code)
+    until(lambda: other.t.party_warn == friend.t.party_warn == {"Rage"} and host.p.people == 3)
+    assert not other.t.arrived                      # what was there before isn't news
+    choice = friend.pick(REF, UPPER)                # Rage isn't carried on
+    assert friend.runes[-1] == ["Bloodletting"] and friend.t.unwanted(choice) == ["Moon", "Rage"]
+    until(lambda: host.t.arrived and other.t.arrived)
+    assert host.t.arrived == other.t.arrived == [["Rage"]] and not friend.t.arrived
+    assert other.t.unwanted(other.t.choices[-1]) == ["Rage"]
+    choice["loot"] = "3x Regal Orb"
+    friend.t.share("update", choice)
+    until(lambda: other.t.choices[-1].get("loot"))
+    assert len(other.t.arrived) == 1                # the same pick warns once
+    host.t.warn = {"Time"}                          # changed during the party
+    until(lambda: other.t.party_warn == {"Time"})
+    assert other.t.unwanted(other.t.choices[-1]) == ["Time"]
+    other.p.leave()
+    assert not other.t.party_warn
+
+
+def test_an_old_relay_or_strange_warnings(tmp_path):
+    p = Party(Tracker(tmp_path), "ws://unused")
+    for warn, runes in ((None, set()), ("Rage", set()), (["Rage", 1, "Nonsense"], {"Rage"})):
+        p._received(p._turn, {"picks": [], "people": 1, "host": False, "warn": warn})
+        assert p.tracker.party_warn == runes

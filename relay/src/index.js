@@ -3,12 +3,14 @@
 // A tracker opens wss://…/party/CODE and says hello:
 //   {type: "hello", member: "<secret id>", create: true or false, spots: true}
 // Then it may send these, each with a number `n` that the answer repeats as `ack`:
-//   {type: "pick", pick: {id, carried, loot, remnant, slots, elsewhere, spot}}   adds a pick, or changes it
-//   {type: "update", pick: {id, carried, loot, spot}}          changes a pick only if it is still there
+//   {type: "pick", pick: {id, carried, runes, loot, remnant, slots, elsewhere, spot}}   adds a pick, or changes it
+//   {type: "update", pick: {id, carried, runes, loot, spot}}   changes a pick only if it is still there
 //   {type: "remove", id}
 //   {type: "clear", ids}                                  only from the host, who created the party
+//   {type: "warn", runes}                                 only from the host: runes to warn everyone about
+// `runes` of a pick are all runes of the combination, `carried` the ones that go on to the next remnant.
 // `slots` are the places of the carried runes, `elsewhere` the ids of picks known to be in another remnant.
-// After every change everyone gets {type: "list", picks, people, host}.
+// After every change everyone gets {type: "list", picks, people, host, warn}.
 // A spot is a tiny drawing of the map's walls around the remnant. Trackers up to 1.1.3 don't know spots,
 // so only those that say so in their hello get them.
 import { DurableObject } from "cloudflare:workers";
@@ -47,7 +49,7 @@ export class Party extends DurableObject {
     super(ctx, env);
     this.rates = new WeakMap();
     ctx.blockConcurrencyWhile(async () => {
-      this.party = await ctx.storage.get("party");      // {host, picks}, or nothing
+      this.party = await ctx.storage.get("party");      // {host, picks, warn}, or nothing
     });
   }
 
@@ -112,7 +114,7 @@ export class Party extends DurableObject {
     this.send();
   }
 
-  change(member, { type, pick, id, ids }) {
+  change(member, { type, pick, id, ids, runes }) {
     const picks = this.party.picks;
     if (type === "pick" || type === "update") {
       const elsewhere = isList(pick?.elsewhere, MAX_PICKS, (other) => isText(other, 32)) ? pick.elsewhere : [];
@@ -121,7 +123,8 @@ export class Party extends DurableObject {
       let at = picks.findIndex((p) => p.id === pick.id);
       if (type === "update") {
         if (at < 0) return;
-        picks[at] = { ...pick, remnant: picks[at].remnant, slots: picks[at].slots, spot: pick.spot ?? picks[at].spot };
+        const { remnant, slots, spot, runes } = picks[at];
+        picks[at] = { ...pick, remnant, slots, spot: pick.spot ?? spot, runes: pick.runes ?? runes };
       } else {
         // Someone else may have picked in the same remnant already. Each counts once.
         if (at < 0) at = picks.findIndex((p) => !elsewhere.includes(p.id) && sameRemnant(p, pick));
@@ -133,6 +136,8 @@ export class Party extends DurableObject {
       this.party.picks = picks.filter((p) => p.id !== id);
     } else if (type === "clear" && member === this.party.host && Array.isArray(ids)) {
       this.party.picks = picks.filter((p) => !ids.includes(p.id));
+    } else if (type === "warn" && member === this.party.host && isList(runes, 50, (name) => isText(name, 40))) {
+      this.party.warn = runes;
     } else return;
     this.save();
   }
@@ -154,12 +159,12 @@ export class Party extends DurableObject {
     if (!this.party) return;
     const withSpots = this.party.picks.map(({ remnant, slots, ...rest }) => rest);
     const without = withSpots.map(({ spot, ...rest }) => rest);
-    const people = this.people().size;
+    const people = this.people().size, warn = this.party.warn;
     for (const socket of this.sockets()) {
       const { member, spots } = socket.deserializeAttachment();
       const host = member === this.party.host, picks = spots ? withSpots : without;
       try {
-        socket.send(JSON.stringify({ type: "list", picks, people, host, ack: socket === sender ? ack : undefined }));
+        socket.send(JSON.stringify({ type: "list", picks, people, host, warn, ack: socket === sender ? ack : undefined }));
       } catch {}        // it is closing
     }
   }
@@ -180,6 +185,7 @@ function clean(pick) {
   if (!pick || !isText(pick.id, 32) || !pick.id) return;
   if (!isList(pick.carried, 10, (name) => name === null || isText(name, 40))) return;
   const result = { id: pick.id, carried: pick.carried };
+  if (isList(pick.runes, 10, (name) => isText(name, 40))) result.runes = pick.runes;
   if (isText(pick.loot, 100)) result.loot = pick.loot;
   if (isText(pick.spot, MAX_SPOT) && /^[A-Za-z0-9+/]+=*$/.test(pick.spot)) result.spot = pick.spot;
   if (isList(pick.remnant, 12, (row) => isList(row, 10, (name) => isText(name, 40)))) result.remnant = pick.remnant;

@@ -14,6 +14,8 @@ import certifi
 from websockets.exceptions import ConnectionClosed, WebSocketException
 from websockets.sync.client import connect
 
+from runelist import NAMES
+
 RELAY = "https://expedition-relay.dougsetrelay.workers.dev"      # empty: no party mode
 ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"       # without letters that look like digits
 LONGEST_WAIT = 60   # seconds between tries to connect
@@ -49,6 +51,9 @@ def checked(picks):
             result[-1]["loot"] = pick["loot"]
         if isinstance(pick.get("spot"), str):
             result[-1]["spot"] = pick["spot"]
+        runes = pick.get("runes")
+        if isinstance(runes, list) and all(isinstance(n, str) for n in runes):
+            result[-1]["runes"] = runes
     return result
 
 
@@ -133,6 +138,7 @@ class Party:
             self._turn += 1
             self.code, self.create, self.joined, self.host = None, False, False, False
             self.pending, self.aside = [], None
+            self._warn_about(())
             self.online, self.people, self.message = False, 0, message
             self._save()
 
@@ -147,12 +153,21 @@ class Party:
             self.pending.append({"type": kind, "n": self._number, **more})
             self._save()
 
+    def _warn_about(self, runes):
+        """What the host chose, to warn everyone about. The host's own tracker knows it already."""
+        runes = {n for n in runes if isinstance(n, str)} & NAMES if isinstance(runes, (list, tuple)) else set()
+        if runes != self.tracker.party_warn:
+            self.tracker.party_warn = runes
+            self.tracker.changed = True
+
     def _pick(self, choice):
         """What the others get to see of a choice: names, and the walls around it. Lengths are the relay's limits."""
         names = [self.tracker.name(rune) for rune in choice["carried"]]
         pick = {"id": choice["id"], "carried": [n and n[:40] for n in names][:10]}
         if "loot" in choice:
             pick["loot"] = choice["loot"][:100]
+        if choice.get("runes"):
+            pick["runes"] = [n[:40] for n in choice["runes"]][:10]
         if choice.get("remnant"):
             pick["remnant"] = choice["remnant"]
         for key in ("slots", "elsewhere"):
@@ -195,13 +210,17 @@ class Party:
         with connect(address, ssl=secure, open_timeout=10, close_timeout=2, max_size=2 ** 18,
                      user_agent_header="expedition-loot-overlay/1.0") as relay:
             relay.send(json.dumps({"type": "hello", "member": self.member, "create": self.create, "spots": True}))
-            sent = 0
+            sent, warned = 0, None
             while turn == self._turn:
                 with self.tracker.lock:
                     waiting = [c for c in self.pending if c["n"] > sent]
                 for change in waiting:
                     relay.send(json.dumps(change))
                     sent = change["n"]
+                warn = sorted(self.tracker.warn)
+                if self.host and self.joined and warn != warned:
+                    relay.send(json.dumps({"type": "warn", "runes": warn}))
+                    warned = warn
                 try:
                     answer = relay.recv(timeout=.1)
                 except TimeoutError:
@@ -225,7 +244,8 @@ class Party:
             if first or host != self.host or len(left) != len(self.pending):
                 self.host, self.pending, self.create = host, left, False
                 self._save()
-            self.tracker.show(replay(picks, self.pending))
+            self._warn_about(() if host else answer.get("warn"))
+            self.tracker.show(replay(picks, self.pending), first)
             self.online, self.people, self.message = True, int(answer["people"]), None
 
     def _closed(self, turn, reason):

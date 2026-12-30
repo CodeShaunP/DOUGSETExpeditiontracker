@@ -77,6 +77,8 @@ class Tracker:
         self._last_seen = 0.0
         self._last_click = None      # (panel number, time, the choice's id)
         self.share = lambda kind, choice=None, **more: None      # party mode listens here for changes
+        self.warn, self.party_warn = set(WARN), set()       # runes to warn about: chosen here, and by a party's host
+        self.arrived = []            # lists of such runes in picks that others in the party just made
         self.names, self.choices = {}, []
         state = self.folder / "state.json"
         if state.exists():
@@ -248,9 +250,13 @@ class Tracker:
             self._save()
             return choices
 
-    def show(self, picks):
-        """Shows a party's list: {"id", "carried": rune names, "loot", "spot"}. Choices made here keep their pictures."""
+    def show(self, picks, first=False):
+        """Shows a party's list: {"id", "carried": rune names, "runes", "loot", "spot"}.
+
+        Choices made here keep their pictures. With `first`, the list was there before this tracker joined.
+        """
         with self.lock:
+            before = {c["id"]: self.unwanted(c) for c in self.choices}
             mine = {c["id"]: c for c in self.choices if c["reward"]}
             choices = [mine.pop(p["id"], None) or {**p, "carried": ["=" + (n or "") for n in p["carried"]],
                                                    "reward": None} for p in picks]
@@ -260,6 +266,10 @@ class Tracker:
                     self.changed = True
             for choice in mine.values():
                 self._forget(choice)
+            for choice in choices:
+                new = set(self.unwanted(choice)) - set(before.get(choice["id"], ()))
+                if new and not choice["reward"] and not first:
+                    self.arrived.append(sorted(new))
             if choices != self.choices:
                 self.choices = choices
                 self._save()
@@ -276,10 +286,10 @@ class Tracker:
     def unwanted(self, choice):
         """Names of the runes to warn about in a choice, carried or not.
 
-        Of a party member's choice only the carried runes are known.
+        Of a party member with version 1.8 or older only the carried runes are known.
         """
         names = [*choice.get("runes", ()), *(self.name(rune) or "" for rune in choice["carried"])]
-        return sorted(WARN & {listed(n) for n in names})
+        return sorted((self.warn | self.party_warn) & {listed(n) for n in names})
 
     def need_have(self):
         """What the need/have table shows: (groups, unnamed).
