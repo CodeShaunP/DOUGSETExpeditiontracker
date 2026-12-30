@@ -198,9 +198,9 @@ class Overlay:
         self._button(head, "✕", root.destroy).pack(side="right", padx=6)
         self._button(head, "—", self._minimize).pack(side="right", padx=6)
         self._button(head, "New expedition", self._new_expedition).pack(side="right", padx=6)
-        self._button(head, "Settings", self._open_settings).pack(side="right", padx=6)
+        self._button(head, "Settings", self._open_settings, opens=True).pack(side="right", padx=6)
         if self.party.relay:
-            self._button(head, "Party", self._open_party).pack(side="right", padx=6)
+            self._button(head, "Party", self._open_party, opens=True).pack(side="right", padx=6)
         for w in (head, title):
             w.bind("<Button-1>", self._grab)
             w.bind("<B1-Motion>", self._drag)
@@ -223,7 +223,7 @@ class Overlay:
         self.total.pack(fill="x")
         foot = tk.Frame(frame, bg=BG)
         foot.pack(fill="x", padx=8, pady=6)
-        self._button(foot, "Rumour ranks", self._toggle_reasons).pack(side="right", anchor="s", padx=(12, 0))
+        self._button(foot, "Rumour ranks", self._toggle_reasons, opens=True).pack(side="right", anchor="s", padx=(12, 0))
         self.status = tk.Label(foot, bg=BG, fg=DIM, font=("Segoe UI", 9), anchor="w",
                                justify="left", wraplength=300)
         self.status.pack(side="left", fill="x")
@@ -254,12 +254,31 @@ class Overlay:
         self._tick()
 
     @staticmethod
-    def _button(parent, text, command):
+    def _button(parent, text, command, opens=False):
+        """With `opens`, for a command that opens a window, it waits until the mouse button is up again.
+
+        Otherwise the button is still held on this window while the new one appears, which can cost it a click.
+        """
         b = tk.Label(parent, text=text, bg=parent["bg"], fg=DIM, font=("Segoe UI", 9), cursor="hand2")
-        b.bind("<Button-1>", lambda e: command())
+        if opens:
+            b.bind("<ButtonRelease-1>", lambda e: 0 <= e.x < b.winfo_width() and 0 <= e.y < b.winfo_height()
+                   and command())
+        else:
+            b.bind("<Button-1>", lambda e: command())
         b.bind("<Enter>", lambda e: b.config(fg=FG))
         b.bind("<Leave>", lambda e: b.config(fg=DIM))
         return b
+
+    def _form(self, title):
+        """A window to click and type in. It gets the focus, or the first click would only do that."""
+        window = tk.Toplevel(self.root, bg=BG, padx=12, pady=10)
+        window.title(title)
+        window.transient(self.root)         # always above the tracker's own window
+        window.attributes("-topmost", True)
+        window.resizable(False, False)
+        window.geometry(f"+{self.root.winfo_x() + 40}+{self.root.winfo_y() + 40}")
+        window.after_idle(window.focus_force)
+        return window
 
     def _grab(self, e):
         window = e.widget.winfo_toplevel()
@@ -423,12 +442,9 @@ class Overlay:
     def _open_settings(self):
         if self.settings and self.settings.winfo_exists():
             self.settings.lift()
+            self.settings.focus_force()
             return
-        self.settings = window = tk.Toplevel(self.root, bg=BG, padx=12, pady=10)
-        window.title("Settings")
-        window.attributes("-topmost", True)
-        window.resizable(False, False)
-        window.geometry(f"+{self.root.winfo_x() + 40}+{self.root.winfo_y() + 40}")
+        self.settings = window = self._form("Settings")
         tk.Label(window, text="League for prices", bg=BG, fg=FG, font=("Segoe UI", 10)).pack(anchor="w")
         league = ttk.Combobox(window, state="readonly", width=34, font=("Segoe UI", 10))
         # The list is as new as the last prices, so read it each time it opens.
@@ -562,13 +578,10 @@ class Overlay:
     def _open_party(self):
         if self.party_window and self.party_window.winfo_exists():
             self.party_window.lift()
+            self.party_window.focus_force()
             return
         party = self.party
-        self.party_window = window = tk.Toplevel(self.root, bg=BG, padx=12, pady=10)
-        window.title("Party")
-        window.attributes("-topmost", True)
-        window.resizable(False, False)
-        window.geometry(f"+{self.root.winfo_x() + 40}+{self.root.winfo_y() + 40}")
+        self.party_window = window = self._form("Party")
 
         def text(parent, words, color=FG, size=10, **more):
             return tk.Label(parent, text=words, bg=BG, fg=color, font=("Segoe UI", size), justify="left",
@@ -776,7 +789,7 @@ class Overlay:
                     continue
                 if not t.name(rune):        # only a rune without a name needs its picture
                     self._picture(names, t.runes.get(rune), 30).pack(side="left", padx=(0, 4))
-                name = self._button(names, t.name(rune) or "Name this rune", lambda r=rune: self._rename(r))
+                name = self._button(names, t.name(rune) or "Name this rune", lambda r=rune: self._rename(r), opens=True)
                 name.config(font=("Segoe UI", 10, "bold"))
                 if t.name(rune):
                     name.config(fg=FG)
