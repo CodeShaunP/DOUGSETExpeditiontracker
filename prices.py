@@ -104,7 +104,7 @@ class Prices:
         self._cache = cache.get("prices") or {}      # league: {"time", "types": {type: overview}}
         self.error = None
         self._failures, self._retry_at = 0, 0
-        self._icons_checked = False
+        self._icons_at = 0      # when to look for missing pictures again
 
     def _load(self, name):
         try:
@@ -144,10 +144,7 @@ class Prices:
         now = time.time() if now is None else now
         league, when = self.league, self.updated()
         if now < self._retry_at or (when and 0 <= now - when < REFRESH_SECONDS):
-            if self._icons_checked:
-                return False
-            self._icons_checked = True      # an older version didn't get all of them
-            return self._fetch_icons(self._cache.get(league, {}).get("types", {}))
+            return False
         try:
             self._fetch(league, now)
             error, wait = None, 0
@@ -179,6 +176,15 @@ class Prices:
     def icon(self, unit):
         """File with the picture of a currency. It may not be there (yet)."""
         return self.folder / f"icon-{unit}.webp"
+
+    def get_icons(self, now=None):
+        """Gets currency pictures that are still missing, as after an update. True if there is a new one."""
+        now = time.time() if now is None else now
+        types = self._cache.get(self.league, {}).get("types")
+        if not types or now < self._icons_at or all(self.icon(unit).exists() for unit in ("div", *SMALL)):
+            return False
+        self._icons_at = now + RETRY_SECONDS
+        return self._fetch_icons(types)
 
     def _fetch_icons(self, types):
         """Gets the currency pictures, once. Prices work without them. True if there is a new one."""

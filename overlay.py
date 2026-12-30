@@ -412,6 +412,8 @@ class Overlay:
                 # Nothing is fetched while there is no loot to price.
                 if (self.tracker.choices or self.tracker.rows) and self.prices.refresh():
                     self.tracker.changed = True
+                if self.prices.get_icons():         # the map total shows them without loot too
+                    self.tracker.changed = True
             except Exception as e:
                 traceback.print_exc()
                 self.prices.error = f"Can't update prices: {e}"
