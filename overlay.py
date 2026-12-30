@@ -20,7 +20,7 @@ from party import Party, read_code
 from pictures import read_picture
 from prices import Prices
 from rumours import COLORS, TABLE, Ranks, RumourWatch
-from runelist import PURPLE
+from runelist import GROUPS, NAMES, PURPLE
 from screen import screenshots
 from tracker import NAMED, Tracker, closest
 from traverse import around, on_button
@@ -112,6 +112,11 @@ class Game:
         self.u.GetKeyNameTextW(self.u.MapVirtualKeyW(key, 0) << 16, text, 64)
         return text.value or f"Key {key}"
 
+    def on_a_screen(self, x, y):
+        self.u.MonitorFromPoint.argtypes = [self.w.POINT, self.w.DWORD]
+        self.u.MonitorFromPoint.restype = self.w.HMONITOR
+        return bool(self.u.MonitorFromPoint(self.w.POINT(x, y), 0))
+
     def keep_focus(self, tk_window, click_through=False):
         """The window never takes focus from the game. With `click_through`, clicks go to the game too."""
         hwnd = self.u.GetAncestor(self.w.HWND(tk_window.winfo_id()), 2)
@@ -176,7 +181,10 @@ class Overlay:
         self.frame = None           # the last screenshot of the game, from the scan loop
         self.screen = None          # for screenshots from the window's own thread
         self.notice = None          # (text, when) for the status line
-        self.warned = [], 0         # the runes to warn about in the last pick, and when that was
+        warn = self.prices.settings["warn"]
+        if isinstance(warn, list):
+            tracker.warn = {n for n in warn if isinstance(n, str)} & NAMES
+        self.warned = None, 0       # the last warning, and when that was
         self.error = self.loot_error = None
         self.root = root = tk.Tk()
         try:
@@ -188,7 +196,7 @@ class Overlay:
         root.attributes("-topmost", True)
         root.attributes("-alpha", 0.92)
         root.configure(bg=GOLD)
-        root.geometry("+40+120")
+        root.geometry("+{}+{}".format(*self._last_place()))
         frame = tk.Frame(root, bg=BG)
         frame.pack(padx=1, pady=1)
         head = tk.Frame(frame, bg=PANEL)
@@ -204,6 +212,7 @@ class Overlay:
         for w in (head, title):
             w.bind("<Button-1>", self._grab)
             w.bind("<B1-Motion>", self._drag)
+            w.bind("<ButtonRelease-1>", lambda e: self._keep_place())
         self.toggle = self._button(head, "Hide table", self._toggle_table)
         self.toggle.pack(side="right", padx=6)
         self.marks_button = self._button(head, "", self._toggle_marks)
@@ -219,6 +228,8 @@ class Overlay:
         self.body.pack(side="left", anchor="n")
         self.table = tk.Frame(middle, bg=BG)
         self.table.pack(side="right", anchor="n", padx=(16, 0))
+        if not self.prices.settings["table"]:
+            self._toggle_table()
         self.total = tk.Frame(frame, bg=PANEL)
         self.total.pack(fill="x")
         foot = tk.Frame(frame, bg=BG)
@@ -286,6 +297,23 @@ class Overlay:
 
     def _drag(self, e):
         e.widget.winfo_toplevel().geometry(f"+{e.x_root - self.grip[0]}+{e.y_root - self.grip[1]}")
+
+    def _last_place(self):
+        """Where the window was left, unless that isn't on a screen any more."""
+        place = self.prices.settings["place"]
+        if isinstance(place, list) and len(place) == 2 and all(type(n) is int for n in place):
+            x, y = place[0] + 60, place[1] + 12         # on the title, to drag it by
+            root = self.root
+            left, top = root.winfo_vrootx(), root.winfo_vrooty()
+            if self.game.on_a_screen(x, y) if self.game else (
+                    left <= x < left + root.winfo_vrootwidth() and top <= y < top + root.winfo_vrootheight()):
+                return place
+        return 40, 120
+
+    def _keep_place(self):
+        place = [self.root.winfo_x(), self.root.winfo_y()]
+        if self.minimized is None and place != self.prices.settings["place"]:
+            self.prices.set("place", place)
 
     def _make_taskbar_button(self):
         """An invisible window that is only there, minimized, while the tracker is: its taskbar button.
@@ -380,7 +408,10 @@ class Overlay:
             self.table.pack_forget()
         else:
             self.table.pack(side="right", anchor="n", padx=(16, 0))
-        self.toggle.config(text="Hide table" if self.table.winfo_manager() else "Show table")
+        shown = bool(self.table.winfo_manager())
+        self.toggle.config(text="Hide table" if shown else "Show table")
+        if shown != self.prices.settings["table"]:
+            self.prices.set("table", shown)
 
     def _marks_shown(self):
         return self.prices.settings["on_map"] and self.prices.settings["marks_shown"]
@@ -493,6 +524,8 @@ class Overlay:
                        activebackground=BG, activeforeground=FG, selectcolor=PANEL, font=("Segoe UI", 10),
                        command=lambda: self.prices.set("rumours", rumours.get())).pack(anchor="w", pady=(4, 0))
 
+        self._warning_settings(window)
+
         tk.Label(window, text=f"Version {VERSION}", bg=BG, fg=FG, font=("Segoe UI", 10)
                  ).pack(anchor="w", pady=(12, 0))
         news = tk.Label(window, bg=BG, fg=DIM, font=("Segoe UI", 9), justify="left", wraplength=280)
@@ -523,6 +556,56 @@ class Overlay:
 
         league.bind("<<ComboboxSelected>>", choose)
         show_age()
+
+    def _warning_settings(self, window):
+        """Which runes give a warning when a combination with them is picked."""
+        tracker = self.tracker
+        row = tk.Frame(window, bg=BG)
+        row.pack(anchor="w", pady=(12, 0))
+        tk.Label(row, text="Warn when picking a combination with:", bg=BG, fg=FG, font=("Segoe UI", 10)
+                 ).pack(side="left")
+        change = self._button(row, "", lambda: toggle())
+        change.config(bg=PANEL, fg=GOLD, padx=8, pady=2, font=("Segoe UI", 10, "bold"))
+        change.bind("<Leave>", lambda e: change.config(fg=GOLD))
+        change.pack(side="left", padx=6)
+        chosen = tk.Label(window, bg=BG, fg=FG, font=("Segoe UI", 10, "bold"), justify="left", wraplength=320)
+        chosen.pack(anchor="w")
+        party = tk.Label(window, bg=BG, fg=DIM, font=("Segoe UI", 9), justify="left", wraplength=320)
+        party.pack(anchor="w")
+        grid = tk.Frame(window, bg=BG)
+        ticks = {}
+        for n, name in enumerate(name for group in GROUPS for name in group):
+            ticks[name] = tk.BooleanVar(window, name in tracker.warn)
+            tk.Checkbutton(grid, text=name, variable=ticks[name], command=lambda: choose(), bg=BG,
+                           fg=VIOLET if name in PURPLE else FG, activebackground=BG, activeforeground=FG,
+                           selectcolor=PANEL, font=("Segoe UI", 9), pady=0
+                           ).grid(row=n % 11, column=n // 11, sticky="w")
+
+        def toggle():
+            if grid.winfo_manager():
+                grid.pack_forget()
+            else:
+                grid.pack(anchor="w", after=party)
+            show()
+
+        def choose():
+            tracker.warn = {name for name, tick in ticks.items() if tick.get()}
+            self.prices.set("warn", sorted(tracker.warn))
+            tracker.changed = True          # the marks in the list
+            show()
+
+        def show():
+            change.config(text="Done" if grid.winfo_manager() else "Change")
+            chosen.config(text=", ".join(sorted(tracker.warn)) or "None")
+
+        def show_party():
+            theirs = ", ".join(sorted(tracker.party_warn))
+            party.config(text="Everyone in your party is warned about these too." if self.party.host else
+                         f"The party's host also warns about: {theirs}" if theirs else "")
+            party.after(200, show_party)
+
+        show()
+        show_party()
 
     def _shortcut_settings(self, window):
         """The key that hides and shows the marks."""
@@ -687,12 +770,14 @@ class Overlay:
                 choice = self.tracker.click(x, y, now, self.map.follower.elsewhere(now))
                 if choice:
                     self.map.picked.append(choice["id"])
-                    self.warned = self.tracker.unwanted(choice), now
+                    self._warn(self.tracker.unwanted(choice), "in your choice")
                 elif self._traverses(x, y, area):
                     self._new_expedition("New map: s")
             if self.shortcut.pressed() and self.game.area():
                 self._toggle_marks()
             self._show_labels(area)
+            while self.tracker.arrived:
+                self._warn(self.tracker.arrived.pop(0), "picked in your party")
             self._show_warning(area)
             self._show_marks(area)
             self.ranks.show(self.rumours.found, area, self.rumours.rumours.size)
@@ -742,12 +827,18 @@ class Overlay:
             priced = [(x, y, self.prices.worth(loot)) for x, y, loot in found]
             self.labels.show([p for p in priced if p[2]], area, scale)
 
+    def _warn(self, runes, where):
+        """Starts a warning. A choice made here without such a rune only ends the one about the choice before it."""
+        if runes:
+            text = f"⚠ {' and '.join(runes)} rune{'s' if len(runes) > 1 else ''} {where}!"
+            self.warned = text, time.monotonic()
+        elif (self.warned[0] or "").endswith(f" {where}!"):
+            self.warned = None, 0
+
     def _show_warning(self, area):
-        """Says for a while that the combination picked last has a rune to look out for."""
-        runes, when = self.warned
-        if time.monotonic() - when >= WARNING_SECONDS:
-            runes = []
-        self.banner.show(f"⚠ {' and '.join(runes)} rune in your choice!" if runes else None, area)
+        """Says for a while that a combination was picked with a rune to look out for."""
+        text, when = self.warned
+        self.banner.show(text if time.monotonic() - when < WARNING_SECONDS else None, area)
 
     def _show_marks(self, area):
         """Rings on the game's map where runes were picked, by anyone in the party."""

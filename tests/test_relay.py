@@ -202,5 +202,26 @@ def test_a_full_party_with_spots_fits_in_one_message(relay, party):
     name, host = party
     new = Player(relay, name, spots=True)
     for i in range(100):
-        answer = new.pick(f"{i:032d}", ["x" * 40] * 2, loot="y" * 100, spot="A" * 1500)
+        answer = new.pick(f"{i:032d}", ["x" * 40] * 2, runes=["x" * 15] * 10, loot="y" * 100, spot="A" * 1500)
     assert len(answer["picks"]) == 100 and len(json.dumps(answer)) < 2 ** 18
+
+
+def test_all_runes_of_a_pick_are_passed_on(relay, party):
+    name, host = party
+    runes = ["Bond", "", "Bloodletting"]
+    assert host.pick("a", runes=runes, remnant=ROWS)["picks"][0]["runes"] == runes
+    update = dict(type="update", pick={"id": "a", "carried": ["Bond"], "loot": "Orb"})     # from an older tracker
+    assert host.do(**update)["picks"][0]["runes"] == runes
+    assert "runes" not in host.pick("b", runes=["x" * 41])["picks"][1]
+
+
+def test_only_the_host_chooses_the_warnings(relay, party):
+    name, host = party
+    friend = Player(relay, name)
+    assert "warn" not in friend.do(type="warn", runes=["Moon"])
+    assert host.do(type="warn", runes=["Bloodletting", "Rage"])["warn"] == ["Bloodletting", "Rage"]
+    assert friend.pick("a")["warn"] == ["Bloodletting", "Rage"]
+    for bad in (None, "Rage", [1], ["x" * 41], ["Rage"] * 51):
+        assert host.do(type="warn", runes=bad)["warn"] == ["Bloodletting", "Rage"]
+    assert Player(relay, name).list(3)["warn"] == ["Bloodletting", "Rage"]
+    assert host.do(type="warn", runes=[])["warn"] == []

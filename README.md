@@ -13,7 +13,7 @@ you click a combination it lists the rune with the spikes on top: the one that c
 2. Set the game to **Windowed Fullscreen**. Nothing can draw over exclusive fullscreen.
 3. Start **Expedition Tracker** from the Start menu.
 
-Drag the window by its title, somewhere that doesn't cover the panel. **—** minimizes it to the taskbar; click it there
+Drag the window by its title, somewhere that doesn't cover the panel. It opens there again next time. **—** minimizes it to the taskbar; click it there
 to bring it back. It keeps tracking meanwhile, and prices, marks and ranks stay on the game screen.
 
 The tracker looks for a new version when it starts and once an hour, and shows **Update now** when there is one. Nothing
@@ -46,8 +46,8 @@ is installed until you click it. **Settings** has **Check for updates**. An upda
   table with the zone behind each rumour and why it has its rank. The table is in `rumours.py`, and **Settings** can
   turn the ranks on the game screen off. They need the game in English.
 - Picking a combination with the **Bloodletting** rune, carried or not, shows a red warning at the top of the game for 8
-  seconds, and a red mark on its line in the list. Pick another combination of the Remnant to change it. Runes to warn
-  about are in `WARN` in `runelist.py`. For a pick by someone else in the party only the carried runes are checked.
+  seconds, and a red mark on its line in the list. Pick another combination of the Remnant to change it. Choose other
+  runes to warn about under **Settings**.
 - **✕** on a line removes it. **New expedition** clears the list and the table but keeps the names.
 - Clicking **Traverse** on the atlas does the same as **New expedition**, so every new map starts with an empty list.
   The bottom line of the window says so for a few seconds. This needs the game in English.
@@ -64,6 +64,8 @@ Everyone in a party sees the same list, table and map total, and changes show up
 - The others click **Party**, type the code and click **Join**. Their own list comes back when they leave.
 - Anyone can add, change or remove lines. A Remnant counts once, whoever clicks in it: the last choice stays.
 - Only the host, who created the party, starts a new expedition, with **Traverse** or the button.
+- The runes the host chose to warn about count for everyone: whoever picks one, carried or not, the whole party gets the
+  red warning. Your own runes are added to them on your screen. Everyone needs version 1.9.0 or newer for this.
 - Without a connection your own tracker keeps working, and your changes are sent once it is back.
 - Remnants picked by the others are marked on your map too. That needs some of the same walls on both maps: a mark
   shows up once you have explored around that Remnant, and is left out while its place isn't certain.
