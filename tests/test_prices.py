@@ -288,8 +288,14 @@ def test_small_prices_in_chaos_orbs(tmp_path, site):
 
 
 def test_pictures_an_older_version_did_not_get(tmp_path, site):
+    """They are fetched without asking for prices, so also while the list is empty."""
+    assert not Prices(tmp_path).get_icons(900) and not site.icons       # not known yet where they are
     Prices(tmp_path).refresh(1000)
     (tmp_path / "icon-div.webp").unlink()
     p = Prices(tmp_path)
-    assert p.refresh(1500) and p.icon("div").exists() and len(site.asked) == 1
-    assert not p.refresh(1501)
+    get = prices.requests.get
+    prices.requests.get = lambda *_, **__: (_ for _ in ()).throw(requests.ConnectionError())
+    assert not p.get_icons(1500)
+    prices.requests.get = get
+    assert not p.get_icons(1501)                    # tried again a while later, not all the time
+    assert p.get_icons(1800) and p.icon("div").exists() and len(site.asked) == 1
