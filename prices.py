@@ -20,6 +20,7 @@ HEADERS = {"User-Agent": "expedition-tracker (+https://github.com/CodeShaunP/DOU
 DEFAULT_LEAGUE = "Conquerors of Wraeclast"
 REFRESH_SECONDS = 3600       # poe.ninja's own PoE 2 prices change about once an hour
 RETRY_SECONDS = 300          # after a failure, doubles each time, up to an hour
+SMALL = {"ex": "exalted", "chaos": "chaos"}      # what prices below 1 divine can be shown in: poe.ninja's names
 SAME_WORD = 0.76      # Bear and Boar score 0.75
 
 
@@ -35,9 +36,9 @@ class OldPrices(Exception):
 class Worth:
     total: float
     count: int
-    unit: str       # "div" or "ex"
-    divine: float   # the total in each currency
-    exalted: float
+    unit: str       # "div", "ex" or "chaos"
+    divine: float   # the total in divine orbs
+    small: float    # and in the currency chosen for small prices
 
     @property
     def text(self):
@@ -97,12 +98,13 @@ class Prices:
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
         self.settings = {"league": DEFAULT_LEAGUE, "on_screen": True, "on_map": True, "marks_shown": True,
-                         "marks_key": [], "rumours": True, **self._load("settings.json")}
+                         "marks_key": [], "rumours": True, "small": "ex", **self._load("settings.json")}
         cache = self._load("prices.json")
         self.leagues = cache.get("leagues") or [DEFAULT_LEAGUE]
         self._cache = cache.get("prices") or {}      # league: {"time", "types": {type: overview}}
         self.error = None
         self._failures, self._retry_at = 0, 0
+        self._icons_checked = False
 
     def _load(self, name):
         try:
@@ -119,6 +121,11 @@ class Prices:
     @property
     def league(self):
         return self.settings["league"]
+
+    @property
+    def small(self):
+        """The unit for prices below 1 divine: "ex" or "chaos"."""
+        return self.settings["small"] if self.settings["small"] in SMALL else "ex"
 
     def choose(self, league):
         self.error, self._failures, self._retry_at = None, 0, 0
@@ -137,7 +144,10 @@ class Prices:
         now = time.time() if now is None else now
         league, when = self.league, self.updated()
         if now < self._retry_at or (when and 0 <= now - when < REFRESH_SECONDS):
-            return False
+            if self._icons_checked:
+                return False
+            self._icons_checked = True      # an older version didn't get all of them
+            return self._fetch_icons(self._cache.get(league, {}).get("types", {}))
         try:
             self._fetch(league, now)
             error, wait = None, 0
@@ -171,9 +181,10 @@ class Prices:
         return self.folder / f"icon-{unit}.webp"
 
     def _fetch_icons(self, types):
-        """Gets the two currency pictures, once. Prices work without them."""
+        """Gets the currency pictures, once. Prices work without them. True if there is a new one."""
+        new = False
         urls = next((t["icons"] for t in types.values() if t.get("icons")), {})
-        for unit, currency in (("div", "divine"), ("ex", "exalted")):
+        for unit, currency in (("div", "divine"), *SMALL.items()):
             url = urls.get(currency) or ""
             if self.icon(unit).exists() or not url.startswith(ICONS):
                 continue
@@ -181,8 +192,10 @@ class Prices:
                 answer = requests.get(url, headers=HEADERS, timeout=15)
                 answer.raise_for_status()
                 self.icon(unit).write_bytes(answer.content)
+                new = True
             except (requests.RequestException, OSError):
                 pass
+        return new
 
     def worth(self, text):
         """The Worth of loot like "3x Regal Orb", or None if it has no price."""
@@ -195,19 +208,20 @@ class Prices:
         if item is None or not count:
             return None
         value, rates = count * where[item]["items"][item], where[item]["rates"]
-        if "divine" not in rates or "exalted" not in rates:
+        unit = self.small
+        if "divine" not in rates or SMALL[unit] not in rates:
             return None
-        divine, exalted = value * rates["divine"], value * rates["exalted"]
-        total, unit = (divine, "div") if divine >= 1 else (exalted, "ex")
-        return Worth(total, count, unit, divine, exalted)
+        divine, small = value * rates["divine"], value * rates[SMALL[unit]]
+        total, unit = (divine, "div") if divine >= 1 else (small, unit)
+        return Worth(total, count, unit, divine, small)
 
     def total(self, texts):
-        """All this loot together: (whole divine orbs, the rest in exalted orbs, loot without a price)."""
+        """All this loot together: (whole divine orbs, the rest in the unit `small`, loot without a price)."""
         worths = [self.worth(text) for text in texts]
         priced = [w for w in worths if w]
         divine = sum(w.divine for w in priced)
         whole = int(divine + 1e-9)
-        rest = max(0, divine - whole) / divine * sum(w.exalted for w in priced) if divine else 0
+        rest = max(0, divine - whole) / divine * sum(w.small for w in priced) if divine else 0
         return whole, _short(rest) if rest >= .005 else "0", len(worths) - len(priced)
 
     def price(self, text):

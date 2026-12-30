@@ -30,10 +30,10 @@ is installed until you click it. **Settings** has **Check for updates**. An upda
   expedition, on the right. Purple runes have purple names. **Hide table** makes the window small again. The runes and
   their order are in `runelist.py`.
 - Beside each loot is its price on [poe.ninja](https://poe.ninja/poe2/economy), for the whole stack: in divine orbs from
-  1 divine up, else in exalted orbs. Choose the league under **Settings**. "no price" means poe.ninja doesn't list the
+  1 divine up, else in exalted or chaos orbs. Choose which, and the league, under **Settings**. "no price" means poe.ninja doesn't list the
   item in that league. Random rewards like "Unique Sword" get no price.
 - **Map total** at the bottom adds up the loot in the list, everything since **New expedition**: whole divine orbs and
-  the rest in exalted orbs. Loot without a price is counted beside it, not added.
+  the rest in exalted or chaos orbs. Loot without a price is counted beside it, not added.
 - While the panel is open, the same prices are drawn on the game beside every reward: the whole stack, then one of it.
   Clicks go through them to the game. **Settings** can turn them off.
 - With the game's see-through map open over the middle of the screen, every picked Remnant gets a gold ring on it with

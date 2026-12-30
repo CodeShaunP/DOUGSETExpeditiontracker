@@ -440,6 +440,20 @@ class Overlay:
             self.prices.choose(league.get())
             self.tracker.changed = True
 
+        row = tk.Frame(window, bg=BG)
+        row.pack(anchor="w", pady=(8, 0))
+        tk.Label(row, text="Prices below 1 divine in", bg=BG, fg=FG, font=("Segoe UI", 10)).pack(side="left")
+        small = tk.StringVar(window, self.prices.small)
+
+        def choose_small():
+            self.prices.set("small", small.get())
+            self.tracker.changed = True
+
+        for unit, text in (("ex", "Exalted"), ("chaos", "Chaos")):
+            tk.Radiobutton(row, text=text, value=unit, variable=small, command=choose_small, bg=BG, fg=FG,
+                           activebackground=BG, activeforeground=FG, selectcolor=PANEL, font=("Segoe UI", 10)
+                           ).pack(side="left", padx=(6, 0))
+
         on_screen = tk.BooleanVar(window, self.prices.settings["on_screen"])
         tk.Checkbutton(window, text="Show prices on the game screen", variable=on_screen, bg=BG, fg=FG,
                        activebackground=BG, activeforeground=FG, selectcolor=PANEL, font=("Segoe UI", 10),
@@ -707,7 +721,7 @@ class Overlay:
             found = [(r.x, r.reward_middle, r.loot) for r in rows if r.loot]
         if not area or not self.prices.settings["on_screen"]:
             found = []
-        key = (found, scale, area, self.prices.league, self.prices.updated())
+        key = (found, scale, area, self.prices.league, self.prices.small, self.prices.updated())
         if key != self._shown:          # drawing costs time, and this runs all the time
             self._shown = key
             priced = [(x, y, self.prices.worth(loot)) for x, y, loot in found]
@@ -799,8 +813,8 @@ class Overlay:
         if not self.prices.updated():
             show("no prices yet", DIM)
             return
-        divine, exalted, missing = self.prices.total(c["loot"] for c in self.tracker.choices if "loot" in c)
-        for amount, unit in ((divine, "div"), (exalted, "ex")):
+        divine, small, missing = self.prices.total(c["loot"] for c in self.tracker.choices if "loot" in c)
+        for amount, unit in ((divine, "div"), (small, self.prices.small)):
             picture = currency_picture(self.root, self.prices.icon(unit), 24, PANEL)
             self.pictures.append(picture)
             if picture:
