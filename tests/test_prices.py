@@ -268,3 +268,28 @@ def test_split_count_after_other_tooltips():
     assert split_count("Pune 1x Lesser Jeweller's Orb") == (1, "Lesser Jeweller's Orb")
     assert split_count("e1x Swift Alloy") == (1, "Swift Alloy")
     assert split_count("Bond Rune2x Gemcutter's Prism") == (2, "Gemcutter's Prism")
+
+
+def test_small_prices_in_chaos_orbs(tmp_path, site):
+    p = Prices(tmp_path)
+    p.refresh(1000)
+    p.set("small", "chaos")
+    p = Prices(tmp_path)                                # the choice is kept
+    assert p.price("1x Medved's Saga") == "3.1 chaos" and p.price("9x Medved's Saga") == "1 div"
+    worth = p.worth("3x Exalted Orb")
+    assert (worth.text, worth.each, worth.unit) == ("0.27", "0.091", "chaos")
+    assert p.total(["1x Hinekora's Lock", "1x Medved's Saga"]) == (536, "8.7", 0)
+    site.rates = STANDARD
+    p.choose("Standard")
+    p.refresh(1001)
+    assert p.price("5x Divine Orb") == "3.4 chaos"      # priced in exalted orbs there
+    p.set("small", "nonsense")
+    assert p.price("5x Divine Orb") == "5 ex"
+
+
+def test_pictures_an_older_version_did_not_get(tmp_path, site):
+    Prices(tmp_path).refresh(1000)
+    (tmp_path / "icon-div.webp").unlink()
+    p = Prices(tmp_path)
+    assert p.refresh(1500) and p.icon("div").exists() and len(site.asked) == 1
+    assert not p.refresh(1501)

@@ -30,7 +30,7 @@ def currency_picture(master, file, size, back):
 
 class Labels:
     def __init__(self, root, icon):
-        """`icon` gives the picture file for "div" or "ex"."""
+        """`icon` gives the picture file for "div", "ex" or "chaos"."""
         self.icon = icon
         self.window = window = tk.Toplevel(root, bg=CLEAR)
         window.overrideredirect(True)
