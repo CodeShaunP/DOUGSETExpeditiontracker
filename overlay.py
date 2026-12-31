@@ -32,6 +32,7 @@ ICON = Path(__file__).parent / "packaging" / "icon.ico"
 SCAN_SECONDS = 0.2
 NOTICE_SECONDS = 15     # how long the status line says what a click on Traverse did
 WARNING_SECONDS = 8
+UNMARKED_SECONDS = 2    # before the status line says why there are no marks
 BG, PANEL, FG, DIM, GOLD = "#17130f", "#241d16", "#e8dcc4", "#95876f", "#d9a441"
 VIOLET, LINE = "#c79bff", "#4a3d2c"
 
@@ -185,6 +186,7 @@ class Overlay:
         warn = self.prices.settings["warn"]
         if isinstance(warn, list):
             tracker.warn = {n for n in warn if isinstance(n, str)} & NAMES
+        self.unmarked = None, 0.0   # why no marks show, and since when
         self.warned = None, 0       # the last warning, and when that was
         self.error = self.loot_error = None
         self.root = root = tk.Tk()
@@ -806,7 +808,7 @@ class Overlay:
                               f"Reading {len(self.tracker.rows)} combination(s): click one" if self.tracker.rows
                               else "Open a Remnant's Runeshape Combinations")
         text = "\n".join(filter(None, (text, self.party.status(), self.loot_error, self.prices.error,
-                                       *((self._explosives_text(), self.map.error, self.slot.error, self.rumours.error) if self.game else ()))))
+                                       *((self._explosives_text(), self.map.error or self._marks_text(), self.slot.error, self.rumours.error) if self.game else ()))))
         if self.status["text"] != text:
             self.status.config(text=text)
         self.root.after(15, self._tick)
@@ -816,6 +818,24 @@ class Overlay:
         if blasts:
             lost = f", {blasts.count(None)} without a place on the map" if None in blasts else ""
             return f"{len(blasts)} explosive{'s' if len(blasts) > 1 else ''} {'detonated' if fired else 'placed'}{lost}"
+
+    def _marks_text(self):
+        """Why nothing is marked on the game's map, once that has been so for a moment."""
+        why, map_ = None, self.map
+        blasts, _ = self.tracker.explosives()
+        if self.area and (self.tracker.choices or blasts) and self.prices.settings["on_map"] and not map_.paused:
+            if not self._marks_shown():
+                why = "The marks on the map are hidden: click Show marks"
+            elif self.tracker.rows or map_.places or any(map_.path):
+                pass
+            elif map_.follower.area:
+                why = "Nothing picked or placed here has a known place on the map"
+            else:
+                why = "Map not found yet, so no marks: open the see-through map and walk around a little"
+        now = time.monotonic()
+        if why != self.unmarked[0]:
+            self.unmarked = why, now
+        return why if now - self.unmarked[1] > UNMARKED_SECONDS else None
 
     def _traverses(self, x, y, area):
         """Was this click, at game pixel x, y, on the Traverse button?"""

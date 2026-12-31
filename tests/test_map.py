@@ -2,6 +2,7 @@
 import base64
 import tkinter as tk
 import zlib
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -338,3 +339,68 @@ def test_same_size_at_any_resolution():
         left, top, right, bottom = view(width, height)
         assert 0 <= left and 0 <= top and right <= width and bottom <= height
         assert shrink(np.zeros((bottom - top, right - left, 3), np.uint8)).shape == (HIGH, WIDE, 3)
+
+
+PAUSED = cv2.imread(str(Path(__file__).parent / "paused.png"))
+
+
+def with_menu(image):
+    image = image.copy()
+    image[90:330, LEFT - 80:LEFT + 80] = PAUSED[:, LEFT - 80:LEFT + 80]
+    return image
+
+
+def test_game_menu():
+    image = WORLD.look(START)
+    assert not gamemap.paused(image) and gamemap.paused(with_menu(image))
+    covered = with_menu(image)
+    covered[90:200] = 0                     # the mouse, or a name on the screen
+    assert gamemap.paused(covered)
+
+
+def test_menu_hides_the_marks(window, monkeypatch):
+    clock, at = [100.0], np.array(START, float)
+    monkeypatch.setattr("marks.time.monotonic", lambda: clock[0])
+    watch, t = window.map, window.tracker
+
+    def look(step=(0, 0), menu=False, times=1):
+        for _ in range(times):
+            at[:] += step
+            clock[0] += .08
+            found = watch.look(lambda area: with_menu(WORLD.look(at)) if menu else WORLD.look(at))
+            window._tick()
+        return found, bool(window.marks.marks)
+
+    look((2.5, 3), times=18)
+    t.choices = [{"id": "a", "carried": ["=Bond"], "reward": None}]
+    watch.picked.append("a")
+    look()
+    assert look() == (True, True)
+    known = watch.follower.area.steps
+    assert look(menu=True, times=40) == (True, False)
+    assert watch.follower.area.steps == known and "map" not in window.status["text"]
+    assert look() == (True, True)
+
+
+def test_says_why_there_are_no_marks(window, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr("overlay.time.monotonic", lambda: clock[0])
+
+    def text():
+        window._tick()
+        before = window.status["text"]
+        clock[0] += 3
+        window._tick()
+        assert "map" not in before or before == window.status["text"]
+        return window.status["text"]
+    assert "map" not in text().lower()          # nothing to mark
+    window.tracker.choices = [{"id": "a", "carried": ["=Bond"], "reward": None}]
+    assert "Map not found yet" in text()
+    window.map.follower.area = object()
+    assert "Nothing picked or placed here" in text()
+    window.map.places = {"a": (600, 400)}
+    assert "map" not in text().lower()
+    window._toggle_marks()
+    assert "click Show marks" in text()
+    window.prices.set("on_map", False)
+    assert "map" not in text().lower()
