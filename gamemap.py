@@ -49,6 +49,10 @@ GROUND_X, GROUND_BEND, GROUND_Y, GROUND_FEET = .078, .00012, .119, 72
 ANCHORS = 60                # explosives this far apart tell the party where the others are
 
 _ICON = read_picture(Path(__file__).parent / "assets" / "remnant.png")
+_MENU = read_picture(Path(__file__).parent / "assets" / "paused.png", cv2.IMREAD_GRAYSCALE)
+# "Resume Game", "Options" and "Exit to Log In Screen": the mouse can light up or cover one of them.
+_WORDS = [_MENU[2:18, 34:126], _MENU[37:51, 48:112], _MENU[96:112, 12:148]]
+MENU_SCORE = .75            # the words score .9 and up in the game's menu, and below .5 without it
 _ROUND = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
 
 
@@ -62,6 +66,12 @@ def view(width, height):
 def shrink(part):
     """A screenshot of `view` at the size used here."""
     return cv2.resize(part, (WIDE, HIGH), interpolation=cv2.INTER_AREA if len(part) > HIGH else cv2.INTER_LINEAR)
+
+
+def paused(image):
+    """Is the game's own menu open over the map? `image` is made by `shrink`. Only knows it in English."""
+    part = cv2.cvtColor(image[80:340, LEFT - 90:LEFT + 91], cv2.COLOR_BGR2GRAY)
+    return any(cv2.matchTemplate(part, word, cv2.TM_CCOEFF_NORMED).max() >= MENU_SCORE for word in _WORDS)
 
 
 def lines(image, covered=()):

@@ -38,7 +38,7 @@ is installed until you click it. **Settings** has **Check for updates**. An upda
   Clicks go through them to the game. **Settings** can turn them off.
 - With the game's see-through map open over the middle of the screen, every picked Remnant gets a gold ring on it with
   the names of its carried runes, so you can plan your path. The marks move with the map, and clicks go through them.
-  They hide while the map isn't found. **Hide marks** hides them until you click **Show marks**, and remembers new picks
+  They hide while the map isn't found or the game is paused, and the bottom line of the window says why none show. **Hide marks** hides them until you click **Show marks**, and remembers new picks
   meanwhile. **Settings** lets you choose a key for that, which works while the game is in front, and can turn the marks
   off altogether.
 - Explosives are remembered on that map as they are placed, also when their symbols are out of sight. Once they are

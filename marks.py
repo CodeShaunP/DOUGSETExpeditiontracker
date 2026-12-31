@@ -11,7 +11,7 @@ import traceback
 
 import numpy as np
 
-from gamemap import HEIGHT, Follower, blast_id, shrink, view
+from gamemap import HEIGHT, Follower, blast_id, paused, shrink, view
 from labels import AWAY, CLEAR
 from screen import screenshots
 
@@ -34,6 +34,7 @@ class MapWatch:
         self.covers = []            # screen rectangles of this program's own windows
         self.places = {}            # id: place on the screen
         self.path = []              # places of the explosives on the screen, None for one that isn't known
+        self.paused = False         # the game's own menu is open
         self.error = None
         self._seen = self._tried = 0.0
 
@@ -64,12 +65,16 @@ class MapWatch:
         covers = list(self.covers)
         part = np.ascontiguousarray(grab({"left": left, "top": top, "width": round(right - left + area["left"]),
                                           "height": round(bottom - top + area["top"])}))
-        now = time.monotonic()
+        now, part = time.monotonic(), shrink(part)
+        self.paused = paused(part)
+        if self.paused:         # it covers the map, which stays where it is meanwhile
+            self.places, self.path = {}, []
+            return True
         covered = [((a - left) / scale, (b - top) / scale, (c - left) / scale, (d - top) / scale)
                    for a, b, c, d in {*covers, *self.covers}]
         follower = self.follower
         panel = now - self.tracker.panel_seen < PANEL_SECONDS
-        found = follower.see(shrink(part), now, covered, panel)
+        found = follower.see(part, now, covered, panel)
         while self.picked:
             follower.pick(self.picked.pop(0), now)
         with self.tracker.lock:
