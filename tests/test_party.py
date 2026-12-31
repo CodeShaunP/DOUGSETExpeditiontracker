@@ -14,7 +14,7 @@ import pytest
 from websockets.sync.client import connect
 
 import party
-from party import Party, checked, new_code, read_code, replay
+from party import Party, checked, new_code, read_code, replay, checked_blasts
 from detector import Detector
 import test_overlay
 from test_overlay import screen
@@ -337,3 +337,37 @@ def test_an_old_relay_or_strange_warnings(tmp_path):
     for warn, runes in ((None, set()), ("Rage", set()), (["Rage", 1, "Nonsense"], {"Rage"})):
         p._received(p._turn, {"picks": [], "people": 1, "host": False, "warn": warn})
         assert p.tracker.party_warn == runes
+
+
+def test_the_hosts_explosives_reach_everyone(players):
+    host, friend, late = players(3)
+    host.p.start()
+    until(lambda: host.p.online)
+    friend.p.join(host.p.code)
+    until(lambda: friend.p.online)
+    host.t.explosives_left(5, False, [])
+    first, second = {"area": 2 ** 39, "at": [1.5, -2.0]}, {"area": 2 ** 39, "at": [30.0, 4.0]}
+    host.t.explosives_left(4, True, [dict(first)])
+    until(lambda: friend.t.explosives() == ([first], False))
+    host.t.explosives_left(2, True, [dict(second)])
+    host.t.set_blast_spot(host.t.blasts[0], "abcd")
+    all_ = [{**first, "spot": "abcd"}, None, second]
+    until(lambda: friend.t.explosives() == (all_, False))
+    host.t.explosives_left(3, True, [])                 # took one back
+    until(lambda: friend.t.explosives() == (all_[:2], False))
+    host.t.explosives_left(3, False, [])
+    until(lambda: friend.t.explosives() == (all_[:2], True))
+    late.p.join(host.p.code)
+    until(lambda: late.t.explosives() == (all_[:2], True))
+    assert not friend.t.blasts
+    host.t.reset()
+    until(lambda: friend.t.explosives() == late.t.explosives() == ([], False))
+    friend.t.blasts = [second]
+    friend.p.leave()
+    assert friend.t.explosives() == ([second], False)   # its own again
+
+
+def test_strange_explosives():
+    assert checked_blasts(None) == checked_blasts("ab") == []
+    assert checked_blasts([None, 1, {"area": "x", "at": [1, 2]}, {"area": 1, "at": [1]}, {"area": 1, "at": [1, 2], "spot": 3}]
+                          ) == [None] * 4 + [{"area": 1, "at": [1.0, 2.0]}]

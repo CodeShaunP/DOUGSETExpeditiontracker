@@ -1,23 +1,25 @@
 // Shares one party's picks between its trackers. Each party code is one Durable Object.
 //
 // A tracker opens wss://…/party/CODE and says hello:
-//   {type: "hello", member: "<secret id>", create: true or false, spots: true}
+//   {type: "hello", member: "<secret id>", create: true or false, spots: true, blasts: true}
 // Then it may send these, each with a number `n` that the answer repeats as `ack`:
 //   {type: "pick", pick: {id, carried, runes, loot, remnant, slots, elsewhere, spot}}   adds a pick, or changes it
 //   {type: "update", pick: {id, carried, runes, loot, spot}}   changes a pick only if it is still there
 //   {type: "remove", id}
 //   {type: "clear", ids}                                  only from the host, who created the party
 //   {type: "warn", runes}                                 only from the host: runes to warn everyone about
+//   {type: "blast", at, blast: {area, at: [x, y], spot} or null}      only from the host: explosive number `at`, from 0
+//   {type: "blasts", count, fired}                        only from the host: how many there are, and if they went off
 // `runes` of a pick are all runes of the combination, `carried` the ones that go on to the next remnant.
 // `slots` are the places of the carried runes, `elsewhere` the ids of picks known to be in another remnant.
 // After every change everyone gets {type: "list", picks, people, host, warn}.
 // A spot is a tiny drawing of the map's walls around the remnant. Trackers up to 1.1.3 don't know spots,
-// so only those that say so in their hello get them.
+// so only those that say so in their hello get them. The same goes for the host's explosives, `blasts` and `fired`.
 import { DurableObject } from "cloudflare:workers";
 export { Prices } from "./prices.js";
 
 const CODE = /^\/party\/([2-9A-HJ-NP-Z]{8})$/;
-const MAX_PEOPLE = 8, MAX_SOCKETS = 16, MAX_PICKS = 100, MAX_MESSAGE = 8192, MAX_SPOT = 1500;
+const MAX_PEOPLE = 8, MAX_SOCKETS = 16, MAX_PICKS = 100, MAX_MESSAGE = 8192, MAX_SPOT = 1500, MAX_BLASTS = 60;
 const MAX_MESSAGES = 200, PER_MS = 10_000;      // from one connection
 const KEEP_MS = 7 * 24 * 3600 * 1000;           // an unused party is forgotten after this
 
@@ -49,7 +51,7 @@ export class Party extends DurableObject {
     super(ctx, env);
     this.rates = new WeakMap();
     ctx.blockConcurrencyWhile(async () => {
-      this.party = await ctx.storage.get("party");      // {host, picks, warn}, or nothing
+      this.party = await ctx.storage.get("party");      // {host, picks, warn, blasts, fired}, or nothing
     });
   }
 
@@ -92,7 +94,7 @@ export class Party extends DurableObject {
     await this.ctx.storage.deleteAll();
   }
 
-  hello(socket, { type, member, create, spots }) {
+  hello(socket, { type, member, create, spots, blasts }) {
     if (type !== "hello" || typeof member !== "string" || !/^[0-9a-f]{32}$/.test(member))
       return socket.close(CLOSE.bad, "Bad hello");
     if (!this.party && !create) return socket.close(CLOSE.unknown, "No such party");
@@ -110,11 +112,11 @@ export class Party extends DurableObject {
       this.save();
     }
     this.ctx.storage.setAlarm(Date.now() + KEEP_MS);
-    socket.serializeAttachment({ member, spots: spots === true });
+    socket.serializeAttachment({ member, spots: spots === true, blasts: blasts === true });
     this.send();
   }
 
-  change(member, { type, pick, id, ids, runes }) {
+  change(member, { type, pick, id, ids, runes, at, blast, count, fired }) {
     const picks = this.party.picks;
     if (type === "pick" || type === "update") {
       const elsewhere = isList(pick?.elsewhere, MAX_PICKS, (other) => isText(other, 32)) ? pick.elsewhere : [];
@@ -138,6 +140,13 @@ export class Party extends DurableObject {
       this.party.picks = picks.filter((p) => !ids.includes(p.id));
     } else if (type === "warn" && member === this.party.host && isList(runes, 50, (name) => isText(name, 40))) {
       this.party.warn = runes;
+    } else if (type === "blast" && member === this.party.host) {
+      const blasts = (this.party.blasts ??= []);
+      if (!Number.isInteger(at) || at < 0 || at > blasts.length || at >= MAX_BLASTS) return;
+      blasts[at] = cleanBlast(blast);
+    } else if (type === "blasts" && member === this.party.host && Number.isInteger(count) && count >= 0) {
+      this.party.blasts = (this.party.blasts ?? []).slice(0, count);
+      this.party.fired = fired === true;
     } else return;
     this.save();
   }
@@ -159,12 +168,15 @@ export class Party extends DurableObject {
     if (!this.party) return;
     const withSpots = this.party.picks.map(({ remnant, slots, ...rest }) => rest);
     const without = withSpots.map(({ spot, ...rest }) => rest);
-    const people = this.people().size, warn = this.party.warn;
+    const people = this.people().size, { warn, blasts, fired } = this.party;
     for (const socket of this.sockets()) {
-      const { member, spots } = socket.deserializeAttachment();
+      const { member, spots, blasts: knowsBlasts } = socket.deserializeAttachment();
       const host = member === this.party.host, picks = spots ? withSpots : without;
       try {
-        socket.send(JSON.stringify({ type: "list", picks, people, host, warn, ack: socket === sender ? ack : undefined }));
+        socket.send(JSON.stringify({
+          type: "list", picks, people, host, warn, ack: socket === sender ? ack : undefined,
+          ...(knowsBlasts && { blasts, fired }),
+        }));
       } catch {}        // it is closing
     }
   }
@@ -190,6 +202,15 @@ function clean(pick) {
   if (isText(pick.spot, MAX_SPOT) && /^[A-Za-z0-9+/]+=*$/.test(pick.spot)) result.spot = pick.spot;
   if (isList(pick.remnant, 12, (row) => isList(row, 10, (name) => isText(name, 40)))) result.remnant = pick.remnant;
   if (isList(pick.slots, 10, (slot) => Number.isInteger(slot) && slot >= 0 && slot < 20)) result.slots = pick.slots;
+  return result;
+}
+
+// An explosive's place on the host's map. The spot is only there for a few of them. Null for an unknown place.
+function cleanBlast(blast) {
+  const isPlace = (v) => typeof v === "number" && Math.abs(v) < 1e5;
+  if (!blast || !Number.isSafeInteger(blast.area) || !isList(blast.at, 2, isPlace) || blast.at.length !== 2) return null;
+  const result = { area: blast.area, at: blast.at };
+  if (isText(blast.spot, MAX_SPOT) && /^[A-Za-z0-9+/]+=*$/.test(blast.spot)) result.spot = blast.spot;
   return result;
 }
 

@@ -8,6 +8,7 @@ A picked remnant is remembered as a "spot": the map's walls around it, as a tiny
 drawing. That finds the place again on any map of the same area, also another party member's.
 """
 import base64
+import secrets
 import zlib
 from pathlib import Path
 
@@ -41,6 +42,11 @@ SPOT_LINES = 250            # fewer pixels of wall than this are not enough to r
 SPOT_SCORE, SPOT_LEAD = .5, .12
 SIZE_STEP = 1.06
 SIZES = [SIZE_STEP ** k for k in sorted(range(-12, 13), key=abs)]     # another player's map zoom
+
+# Where on the map a click on the ground is, from the player: the ground is seen from an angle, so what is
+# farther up is farther away. Within a pixel for all five explosives in a recording.
+GROUND_X, GROUND_BEND, GROUND_Y, GROUND_FEET = .078, .00012, .119, 72
+ANCHORS = 60                # explosives this far apart tell the party where the others are
 
 _ICON = read_picture(Path(__file__).parent / "assets" / "remnant.png")
 _ROUND = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
@@ -119,7 +125,9 @@ class Area:
         self.at = np.zeros(2)       # where the screen's corner is now
         self.last = None            # and where it was when something was added
         self.steps, self.path = 0, 0.0
+        self.number = secrets.randbelow(2 ** 40)        # no other area has it, also of another player
         self.spots = {}             # id: place
+        self.sizes = {}             # id: this map's zoom against that of the player who sent the spot
         self.tried = {}             # (id, size): how much of the area was known then
         self._walls = 0, None
         self._proven = False
@@ -260,6 +268,11 @@ def nearest_icon(image):
     return HERE + (x, y) if distance <= NEAR else None
 
 
+def blast_id(blast):
+    """What `spots` calls the spot of an explosive."""
+    return blast.get("spot") and "explosive " + blast["spot"]
+
+
 class Follower:
     """Knows which area the player is in, and where the picked remnants are on the screen."""
 
@@ -274,6 +287,7 @@ class Follower:
         self.jumped = -99.0         # when the map was last found somewhere else than expected
         self.opened = None          # when the panel was opened
         self.sizes = list(SIZES)
+        self.before = None          # (area, where it was, when) of the last look
 
     def see(self, image, now, covered=(), still=False):
         """Follows the map to the next screenshot, made by `shrink`. Returns whether it is there.
@@ -311,7 +325,21 @@ class Follower:
                 self.area, self.new = self.new, None
                 self.areas = [*self.areas, self.area][-AREAS:]
         self._stand(image, now)
+        area = self.area or self.new
+        self.before = area, area.at.copy(), now
         return self.area is not None
+
+    def aim(self, x, y):
+        """The explosive that a click on the ground may place, or None while the map isn't there.
+
+        x is from the middle of a 720 high screen and y from its top.
+        """
+        if not self.before or self.last - self.before[2] > .5:
+            return None
+        area, at, _ = self.before
+        y -= PLAYER * HEIGHT
+        place = at + HERE + (x * (GROUND_X - GROUND_BEND * y), GROUND_Y * (y + GROUND_FEET))
+        return {"area": area.number, "at": [round(float(v), 1) for v in place]}
 
     def _stand(self, image, now):
         area = self.area or self.new
@@ -345,6 +373,36 @@ class Follower:
         # Either place can be that of the player instead of the remnant's own.
         return {id for id, place in list(area.spots.items()) if np.hypot(*(place - here[1])) > 2 * NEAR}
 
+    def blasts(self, blasts):
+        """Where explosives are on the screen's part. Of another player's, those near a spot that was found."""
+        area = self.area
+        if not area:
+            return [None] * len(blasts)
+        anchors = [(b, area.spots[id], area.sizes.get(id, 1)) for b in blasts
+                   if b and (id := blast_id(b)) and id in area.spots]
+        places = []
+        for b in blasts:
+            place = None
+            if b and b["area"] == area.number:
+                place = np.array(b["at"], float)
+            elif b:
+                near = min((a for a in anchors if a[0]["area"] == b["area"]), default=None,
+                           key=lambda a: np.hypot(a[0]["at"][0] - b["at"][0], a[0]["at"][1] - b["at"][1]))
+                if near:
+                    place = near[1] + (np.array(b["at"], float) - near[0]["at"]) * near[2]
+            places.append(None if place is None else tuple(place - area.at))
+        return places
+
+    def blast_spot(self, blasts, i):
+        """The spot of explosive `i` as text, if the party needs it: one for all that are close together."""
+        b = blasts[i]
+        if not b or any(o and o.get("spot") and o["area"] == b["area"]
+                        and np.hypot(o["at"][0] - b["at"][0], o["at"][1] - b["at"][1]) < ANCHORS for o in blasts):
+            return None
+        for area in [*self.areas, self.new]:
+            if area and area.number == b["area"] and area.proven:
+                return area.spot(np.array(b["at"], float))
+
     def spot(self, id):
         """The spot of a pick made here as text, once enough of the walls is known."""
         for area in [*self.areas, self.new]:
@@ -365,7 +423,7 @@ class Follower:
                     if size != 1:       # the next size can fit even better
                         near = [(found, size)] + [(area.find(spot, s), s) for s in (size * SIZE_STEP, size / SIZE_STEP)]
                         found, size = max((f for f in near if f[0]), key=lambda f: f[0][0])
-                    area.spots[id] = found[1]
+                    area.spots[id], area.sizes[id] = found[1], size
                     self.sizes.sort(key=lambda s: abs(s / size - 1) > .01)    # the others' marks are likely at the same zoom
                 return
 

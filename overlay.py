@@ -14,8 +14,9 @@ import cv2
 import numpy as np
 
 from banner import RED, WHITE, Banner
+from explosives import SlotWatch
 from labels import AWAY, Labels, currency_picture
-from marks import Marks, MapWatch
+from marks import Marks, MapWatch, Path as BlastPath
 from party import Party, read_code
 from pictures import read_picture
 from prices import Prices
@@ -245,9 +246,14 @@ class Overlay:
             self.labels = Labels(root, self.prices.icon)
             game.keep_focus(self.labels.window, click_through=True)
             self.marks = Marks(root, lambda window: game.keep_focus(window, click_through=True), GOLD)
+            self.blast_path = BlastPath(root, lambda window: game.keep_focus(window, click_through=True))
             self.shortcut = Shortcut(game, self.prices.settings["marks_key"])
             self.map = MapWatch(tracker, game, lambda: self.prices.settings["on_map"])
             threading.Thread(target=self.map.loop, daemon=True).start()
+            # In someone else's party only the host's explosives count.
+            self.slot = SlotWatch(tracker, game, self.map.follower,
+                                  lambda: self.prices.settings["on_map"] and tracker.party_blasts is None)
+            threading.Thread(target=self.slot.loop, daemon=True).start()
             self.banner = Banner(root)
             game.keep_focus(self.banner.window, click_through=True)
             self.ranks = Ranks(root)
@@ -517,6 +523,14 @@ class Overlay:
         tk.Checkbutton(window, text="Mark picked Remnants on the game's map", variable=self.on_map, bg=BG, fg=FG,
                        activebackground=BG, activeforeground=FG, selectcolor=PANEL, font=("Segoe UI", 10),
                        command=use_marks).pack(anchor="w")
+        row = tk.Frame(window, bg=BG)
+        row.pack(anchor="w", pady=(4, 0))
+        tk.Label(row, text="Order of explosives on it:", bg=BG, fg=FG, font=("Segoe UI", 10)).pack(side="left")
+        blasts = tk.StringVar(window, self.prices.settings["blasts"])
+        for value, text in (("fired", "After detonating"), ("always", "Always"), ("never", "Never")):
+            tk.Radiobutton(row, text=text, value=value, variable=blasts, bg=BG, fg=FG, activebackground=BG,
+                           activeforeground=FG, selectcolor=PANEL, font=("Segoe UI", 10),
+                           command=lambda: self.prices.set("blasts", blasts.get())).pack(side="left", padx=(6, 0))
         if self.game:
             self._shortcut_settings(window)
         rumours = tk.BooleanVar(window, self.prices.settings["rumours"])
@@ -773,6 +787,8 @@ class Overlay:
                     self._warn(self.tracker.unwanted(choice), "in your choice")
                 elif self._traverses(x, y, area):
                     self._new_expedition("New map: s")
+                elif self.slot.seen:
+                    self.slot.clicked(x, y, area["width"], area["height"], now)
             if self.shortcut.pressed() and self.game.area():
                 self._toggle_marks()
             self._show_labels(area)
@@ -790,10 +806,16 @@ class Overlay:
                               f"Reading {len(self.tracker.rows)} combination(s): click one" if self.tracker.rows
                               else "Open a Remnant's Runeshape Combinations")
         text = "\n".join(filter(None, (text, self.party.status(), self.loot_error, self.prices.error,
-                                       *((self.map.error, self.rumours.error) if self.game else ()))))
+                                       *((self._explosives_text(), self.map.error, self.slot.error, self.rumours.error) if self.game else ()))))
         if self.status["text"] != text:
             self.status.config(text=text)
         self.root.after(15, self._tick)
+
+    def _explosives_text(self):
+        blasts, fired = self.tracker.explosives()
+        if blasts:
+            lost = f", {blasts.count(None)} without a place on the map" if None in blasts else ""
+            return f"{len(blasts)} explosive{'s' if len(blasts) > 1 else ''} {'detonated' if fired else 'placed'}{lost}"
 
     def _traverses(self, x, y, area):
         """Was this click, at game pixel x, y, on the Traverse button?"""
@@ -846,7 +868,12 @@ class Overlay:
         for choice in self.tracker.choices:
             names = [name(rune) or "Unnamed rune" for rune in choice["carried"]]
             words[choice["id"]] = [(n, GOLD if n == "Opulent" else VIOLET if n in PURPLE else FG) for n in names]
-        covered = self.marks.show(self.map.places if self._marks_shown() else {}, words, area)
+        shown, wanted = self._marks_shown(), self.prices.settings["blasts"]
+        _, fired = self.tracker.explosives()
+        path = self.map.path if shown and (wanted == "always" or wanted == "fired" and fired) else []
+        if fired and any(path):         # now the order matters, not what was picked
+            shown = False
+        covered = self.marks.show(self.map.places if shown else {}, words, area) + self.blast_path.show(path, area)
         for window in (self.root, self.labels.window, self.ranks.window, self.banner.window, self.settings,
                        self.party_window, self.reasons):
             if window and window.winfo_exists() and window.winfo_viewable():
