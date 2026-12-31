@@ -2,7 +2,7 @@
 
 A small Cloudflare Worker that keeps the trackers of one party in step. It holds each party's list of picks: names of
 carried runes, loot names, the runes in the remnant, and a tiny outline of the map's walls around it. It also holds
-the names of the runes the host wants everyone warned about. No screenshots,
+the names of the runes the host wants everyone warned about, and where the host placed explosives on the map. No screenshots,
 and no names of people.
 
 It also keeps one copy of poe.ninja's prices for all trackers, at `/prices?league=NAME`. poe.ninja is asked only when

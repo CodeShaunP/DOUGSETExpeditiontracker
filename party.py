@@ -18,6 +18,7 @@ from runelist import NAMES
 
 RELAY = "https://expedition-relay.dougsetrelay.workers.dev"      # empty: no party mode
 ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"       # without letters that look like digits
+MAX_BLASTS = 60             # the relay's limit
 LONGEST_WAIT = 60   # seconds between tries to connect
 
 TAKEN = 4009
@@ -54,6 +55,20 @@ def checked(picks):
         runes = pick.get("runes")
         if isinstance(runes, list) and all(isinstance(n, str) for n in runes):
             result[-1]["runes"] = runes
+    return result
+
+
+def checked_blasts(blasts):
+    """The same for the explosives of a party's host."""
+    result = []
+    for blast in blasts if isinstance(blasts, list) else ():
+        try:
+            x, y = blast["at"]
+            result.append({"area": int(blast["area"]), "at": [float(x), float(y)]})
+            if isinstance(blast.get("spot"), str):
+                result[-1]["spot"] = blast["spot"]
+        except (KeyError, TypeError, ValueError):
+            result.append(None)
     return result
 
 
@@ -139,6 +154,7 @@ class Party:
             self.code, self.create, self.joined, self.host = None, False, False, False
             self.pending, self.aside = [], None
             self._warn_about(())
+            self.tracker.party_blasts = None
             self.online, self.people, self.message = False, 0, message
             self._save()
 
@@ -209,8 +225,9 @@ class Party:
         secure = ssl.create_default_context(cafile=certifi.where()) if address.startswith("wss") else None
         with connect(address, ssl=secure, open_timeout=10, close_timeout=2, max_size=2 ** 18,
                      user_agent_header="expedition-loot-overlay/1.0") as relay:
-            relay.send(json.dumps({"type": "hello", "member": self.member, "create": self.create, "spots": True}))
-            sent, warned = 0, None
+            relay.send(json.dumps({"type": "hello", "member": self.member, "create": self.create, "spots": True,
+                                   "blasts": True}))
+            sent, warned, placed, state = 0, None, [], None
             while turn == self._turn:
                 with self.tracker.lock:
                     waiting = [c for c in self.pending if c["n"] > sent]
@@ -221,6 +238,16 @@ class Party:
                 if self.host and self.joined and warn != warned:
                     relay.send(json.dumps({"type": "warn", "runes": warn}))
                     warned = warn
+                if self.host and self.joined:
+                    with self.tracker.lock:
+                        blasts, now = [json.dumps(b) for b in self.tracker.blasts][:MAX_BLASTS], self.tracker.fired
+                    for i, blast in enumerate(blasts):
+                        if placed[i:i + 1] != [blast]:
+                            relay.send(f'{{"type": "blast", "at": {i}, "blast": {blast}}}')
+                    if state != (len(blasts), now):
+                        state = len(blasts), now
+                        relay.send(json.dumps({"type": "blasts", "count": state[0], "fired": now}))
+                    placed = blasts
                 try:
                     answer = relay.recv(timeout=.1)
                 except TimeoutError:
@@ -245,6 +272,7 @@ class Party:
                 self.host, self.pending, self.create = host, left, False
                 self._save()
             self._warn_about(() if host else answer.get("warn"))
+            self.tracker.party_blasts = None if host else (checked_blasts(answer.get("blasts")), answer.get("fired") is True)
             self.tracker.show(replay(picks, self.pending), first)
             self.online, self.people, self.message = True, int(answer["people"]), None
 

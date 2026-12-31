@@ -41,6 +41,9 @@ is installed until you click it. **Settings** has **Check for updates**. An upda
   They hide while the map isn't found. **Hide marks** hides them until you click **Show marks**, and remembers new picks
   meanwhile. **Settings** lets you choose a key for that, which works while the game is in front, and can turn the marks
   off altogether.
+- Explosives are remembered on that map as they are placed, also when their symbols are out of sight. Once they are
+  detonated, the map shows them numbered in their order with arrows from one to the next, instead of the rings. Under
+  **Settings** the order can also be shown always or never. The see-through map has to be open while placing them.
 - On the atlas, the **Uncharted Waters** box gets a rank from S (best) to D beside each island rumour, so you can pick
   where to use a logbook. "?" is a rumour without a rank. **Rumour ranks**, at the bottom right of the window, opens a
   table with the zone behind each rumour and why it has its rank. The table is in `rumours.py`, and **Settings** can
@@ -69,7 +72,9 @@ Everyone in a party sees the same list, table and map total, and changes show up
 - Without a connection your own tracker keeps working, and your changes are sent once it is back.
 - Remnants picked by the others are marked on your map too. That needs some of the same walls on both maps: a mark
   shows up once you have explored around that Remnant, and is left out while its place isn't certain.
-- What is sent are names of runes and loot, and for the marks a tiny outline of the map's walls around the Remnant.
+- The host's explosives, and their order once detonated, show up on everyone's map in the same way. Everyone needs
+  version 1.10.0 or newer for this.
+- What is sent are names of runes and loot, places of explosives, and for the marks a tiny outline of the map's walls around the Remnant.
   Never screenshots or names of people. A code stops working when nobody used it for 7 days.
 
 The trackers meet at a small relay on Cloudflare. `relay/README.md` tells how to put one online; its address goes in

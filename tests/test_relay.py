@@ -225,3 +225,19 @@ def test_only_the_host_chooses_the_warnings(relay, party):
         assert host.do(type="warn", runes=bad)["warn"] == ["Bloodletting", "Rage"]
     assert Player(relay, name).list(3)["warn"] == ["Bloodletting", "Rage"]
     assert host.do(type="warn", runes=[])["warn"] == []
+
+
+def test_explosives_are_the_hosts_and_only_for_those_who_know_them(relay, party):
+    name, host = party
+    knows = Player(relay, name, blasts=True)
+    good = {"area": 5, "at": [1.5, -2], "spot": "abcd"}
+    host.do(type="blast", at=0, blast={**good, "more": 1})
+    assert "blasts" not in host.do(type="blasts", count=1, fired=False)
+    assert knows.do(type="blast", at=0, blast=None)["blasts"] == [good]
+    host.do(type="blast", at=5, blast=good)                             # leaves a gap
+    for bad in (None, {"area": "x", "at": [1, 2]}, {"area": 1, "at": [1]}, {"area": 1, "at": [1, 1e9]}):
+        host.do(type="blast", at=1, blast=bad)
+        assert knows.do(type="blasts", count=0)["blasts"] == [good, None]
+    host.do(type="blasts", count=1, fired=True)
+    answer = knows.do(type="remove", id="none")
+    assert answer["blasts"] == [good] and answer["fired"] is True

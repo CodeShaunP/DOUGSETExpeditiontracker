@@ -1,4 +1,5 @@
 """The marks on the game's map: a ring around each picked remnant and the names of the runes it carries.
+After detonating, the explosives in their order instead.
 
 Only to look at: clicks go through them to the game. `Marks` draws, and `MapWatch` keeps finding the map.
 """
@@ -10,7 +11,7 @@ import traceback
 
 import numpy as np
 
-from gamemap import HEIGHT, Follower, shrink, view
+from gamemap import HEIGHT, Follower, blast_id, shrink, view
 from labels import AWAY, CLEAR
 from screen import screenshots
 
@@ -19,6 +20,7 @@ LOOK_SECONDS = .08          # between two looks at the map
 IDLE_SECONDS = .25          # while there is none on the screen
 FADE_SECONDS = .4           # marks stay this long when the map isn't found for a moment
 PANEL_SECONDS = 1.0         # a panel counts as open this long after it was last seen
+PATH, NUMBER = "#ff8c2e", "#ffffff"
 RADIUS, TEXT = 7, 10        # of the ring, and height of the letters, in pixels of a 720 high game
 
 
@@ -31,6 +33,7 @@ class MapWatch:
         self.picked = []            # ids of picks that need a place, from the window's thread
         self.covers = []            # screen rectangles of this program's own windows
         self.places = {}            # id: place on the screen
+        self.path = []              # places of the explosives on the screen, None for one that isn't known
         self.error = None
         self._seen = self._tried = 0.0
 
@@ -43,14 +46,15 @@ class MapWatch:
                     self.error = None
                 except Exception as e:      # the list still works without the marks
                     traceback.print_exc()
-                    self.error, found, self.places = f"Can't follow the map: {e}", False, {}
+                    self.error, found = f"Can't follow the map: {e}", False
+                    self.places, self.path = {}, []
                 time.sleep(max(.02, (LOOK_SECONDS if found else IDLE_SECONDS) - (time.monotonic() - start)))
 
     def look(self, grab):
         """One look at the screen. Returns whether the map is there."""
         area = self.game.area() if self.wanted() else None
         if not area:
-            self.places = {}
+            self.places, self.path = {}, []
             if not self.wanted():
                 self.picked.clear()
             return False
@@ -70,18 +74,24 @@ class MapWatch:
             follower.pick(self.picked.pop(0), now)
         with self.tracker.lock:
             spots = {c["id"]: c.get("spot") for c in self.tracker.choices}
-        follower.forget(spots)
+        blasts, _ = self.tracker.explosives()
+        blast_spots = {id: b["spot"] for b in blasts if b and (id := blast_id(b))}
+        follower.forget({*spots, *blast_spots})
         if found:
             self._seen = now
             self.places = {id: (left + x * scale, top + y * scale) for id, (x, y) in follower.marks().items()}
+            self.path = [p and (left + p[0] * scale, top + p[1] * scale) for p in follower.blasts(blasts)]
         elif now - self._seen > FADE_SECONDS:
-            self.places = {}
+            self.places, self.path = {}, []
         if now - self._tried > .3 and not panel:
             self._tried = now
             for id, spot in spots.items():
                 if not spot and (text := follower.spot(id)):
                     self.tracker.set_spot(id, text)
-            follower.look_for({id: spot for id, spot in spots.items() if spot})
+            for i, blast in enumerate(blasts):
+                if blast and not blast.get("spot") and (text := follower.blast_spot(blasts, i)):
+                    self.tracker.set_blast_spot(blast, text)
+            follower.look_for({**{id: spot for id, spot in spots.items() if spot}, **blast_spots})
         return found
 
 
@@ -150,6 +160,55 @@ class Mark:
     @property
     def box(self):
         return self.at and (*self.at, self.at[0] + self.size[0], self.at[1] + self.size[1])
+
+
+class Path:
+    """The explosives in the order they go off: numbers joined by arrows, in one window that moves along."""
+
+    def __init__(self, root, keep_focus):
+        self.mark = Mark(root, keep_focus)
+        self.drawn = None
+
+    def show(self, places, area):
+        """`places` are the explosives' on the screen, or None for one that isn't known. Returns what is covered."""
+        known = [(i + 1, *p) for i, p in enumerate(places) if p] if area else []
+        if not known:
+            self.mark.hide()
+            return []
+        scale = area["height"] / HEIGHT
+        radius = round(8 * scale)
+        edge = radius + round(3 * scale)
+        left, top = min(x for _, x, _ in known) - edge, min(y for _, _, y in known) - edge
+        # Whole pixels from one to the next, so that following the map doesn't draw it anew each time.
+        shape = [(n, round(x - known[0][1]), round(y - known[0][2])) for n, x, y in known], scale
+        if self.drawn is None or self.drawn[1] != scale or [n for n, *_ in self.drawn[0]] != [n for n, *_ in shape[0]] \
+                or any(abs(a - b) > 1 for old, new in zip(self.drawn[0], shape[0]) for a, b in zip(old, new)):
+            self.drawn = shape
+            self._draw([(n, x - left, y - top) for n, x, y in known], scale, radius, edge)
+        self.mark.move(known[0][1], known[0][2])
+        x, y = self.mark.at
+        return [(x + a - edge, y + b - edge, x + a + edge, y + b + edge) for _, a, b in self.points]
+
+    def _draw(self, points, scale, radius, edge):
+        canvas, line = self.mark.canvas, max(2, round(1.6 * scale))
+        canvas.delete("all")
+        self.points = points = [(n, round(x), round(y)) for n, x, y in points]
+        for (n, x, y), (m, a, b) in zip(points, points[1:]):
+            far = np.hypot(a - x, b - y)
+            if far <= 2 * radius + 2:
+                continue
+            dx, dy = (a - x) / far * (radius + 1), (b - y) / far * (radius + 1)
+            for wide, color, tip in ((line + 2, BACK, 0), (line, PATH, 1)):
+                canvas.create_line(x + dx, y + dy, a - dx, b - dy, fill=color, width=wide,
+                                   dash=() if m == n + 1 else (4, 4), arrow="last" if tip else "none",
+                                   arrowshape=(5 * line // 2, 3 * line, 3 * line // 2))
+        font = tkinter.font.Font(self.mark.window, family="Segoe UI", size=-max(9, round(TEXT * scale)), weight="bold")
+        for n, x, y in reversed(points):        # the first ones on top
+            canvas.create_oval(x - radius, y - radius, x + radius, y + radius, fill=BACK, outline=PATH, width=line)
+            canvas.create_text(x, y, text=n, fill=NUMBER, font=font)
+        size = max(x for _, x, _ in points) + edge, max(y for _, _, y in points) + edge
+        canvas.config(width=size[0], height=size[1])
+        self.mark.size, self.mark.ring, self.mark.at = size, points[0][1:], None
 
 
 class Marks:

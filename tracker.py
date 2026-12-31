@@ -79,12 +79,16 @@ class Tracker:
         self.share = lambda kind, choice=None, **more: None      # party mode listens here for changes
         self.warn, self.party_warn = set(WARN), set()       # runes to warn about: chosen here, and by a party's host
         self.arrived = []            # lists of such runes in picks that others in the party just made
+        self.blasts, self.fired = [], False         # explosives in the order they were placed, and whether they went off
+        self.party_blasts = None     # (blasts, fired) of the party's host while in someone else's party
+        self._explosives = None      # how many there were before the first was placed
         self.names, self.choices = {}, []
         state = self.folder / "state.json"
         if state.exists():
             try:
                 data = json.loads(state.read_text("utf-8"))
                 self.names, self.choices = data["names"], data["choices"]
+                self.blasts, self.fired = data.get("blasts", []), data.get("fired", False)
             except (ValueError, KeyError):
                 state.replace(state.with_suffix(".broken.json"))
         for choice in self.choices:         # saved before choices had one
@@ -228,6 +232,7 @@ class Tracker:
 
     def reset(self):
         with self.lock:
+            self.blasts, self.fired, self._explosives = [], False, None
             gone = [c["id"] for c in self.choices]
             self.replace([])
             if gone:
@@ -241,6 +246,43 @@ class Tracker:
             self.choices = choices
             self._last_click = None
             self._save()
+
+    def explosives_left(self, left, some, aims):
+        """What the game says: so many explosives are left, and whether the last one can be taken back.
+
+        `aims` are what the last clicks may have placed, None where the map wasn't there. Returns whether one more
+        was placed. One with an unknown place is None in `blasts`, so that the others keep their numbers.
+        """
+        with self.lock:
+            before, placed = (list(self.blasts), self.fired), len(self.blasts)
+            if self._explosives is None:
+                self._explosives = left + placed
+            used = self._explosives - left
+            if not some and placed and (used == placed or used > placed and not self.fired):
+                self.fired = True       # none can be taken back, though some are gone
+            elif not some or self.fired:        # all were taken back, or a new expedition
+                self.blasts, self.fired, self._explosives = [], False, left
+                used = 0
+            elif used < 0:
+                used, self._explosives = placed, left + placed
+            new = max(0, used - len(self.blasts))
+            aims = aims[-new:] if new else []
+            self.blasts = self.blasts[:used] + [None] * (new - len(aims)) + aims
+            if before != (self.blasts, self.fired):
+                self._save()
+            return new > 0
+
+    def explosives(self):
+        """(explosives, whether they went off): the host's in a party, else those placed here."""
+        with self.lock:
+            blasts, fired = (self.blasts, self.fired) if self.party_blasts is None else self.party_blasts
+            return list(blasts), fired
+
+    def set_blast_spot(self, blast, spot):
+        with self.lock:
+            if any(b is blast for b in self.blasts):
+                blast["spot"] = spot
+                self._save()
 
     def put_aside(self):
         """Empties the list and returns what was in it, to `replace` it with later."""
@@ -314,6 +356,7 @@ class Tracker:
 
     def _save(self):
         temp = self.folder / "state.tmp"
-        temp.write_text(json.dumps({"names": self.names, "choices": self.choices}, indent=1), "utf-8")
+        temp.write_text(json.dumps({"names": self.names, "choices": self.choices,
+                                    "blasts": self.blasts, "fired": self.fired}, indent=1), "utf-8")
         temp.replace(self.folder / "state.json")
         self.changed = True
